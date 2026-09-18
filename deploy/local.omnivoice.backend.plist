@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.omnivoice.backend</string>
+
+    <!-- run.sh is the canonical launcher: cd repo root, source .env,
+         OMNIVOICE_SERVER_MODE=1, exec uv run uvicorn main:app --app-dir backend.
+         No --reload by design (StatReload caused a worker restart loop). -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/pantinor/data/repo/personal/projects/omnivoice/run.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/pantinor/data/repo/personal/projects/omnivoice</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>OMNIVOICE_TTS_BACKEND</key>
+        <string>omnivoice-subprocess</string>
+        <key>OMNIVOICE_SERVER_MODE</key>
+        <string>1</string>
+        <key>OMNIVOICE_HOST</key>
+        <string>0.0.0.0</string>
+        <key>OMNIVOICE_PORT</key>
+        <string>3900</string>
+        <!-- launchd's default PATH is ~ /usr/bin:/bin, which breaks `uv run`.
+             /opt/homebrew/bin is the stable brew symlink (NOT the versioned
+             Cellar path, which changes on every `brew upgrade uv`). -->
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <!-- uv cache (~/.cache/uv) and Python user dirs resolve via HOME. -->
+        <key>HOME</key>
+        <string>/Users/pantinor</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/pantinor/Library/Logs/omnivoice-backend.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/pantinor/Library/Logs/omnivoice-backend.log</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>
