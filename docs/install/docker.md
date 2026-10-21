@@ -32,6 +32,22 @@ On an ARM64 host, pulling without an explicit platform can fail with
   below. This is an emulated CPU option, not native
   ARM64 support; inference can be much slower and is not a GPU workaround.
   Without emulation, use an AMD64 server for this Docker deployment.
+- **ARM64 + NVIDIA GPU (DGX Spark / GB10, GH200):** no image is published, but
+  `deploy/Dockerfile` builds natively. Prepare a base image from `ubuntu:24.04`
+  with `python3`, `torch==2.8.0` from the `cu129` PyTorch index (`cu128` has no
+  aarch64 2.8.0), `torchaudio==2.8.0` and `torchvision==0.23.0` installed with
+  `--no-deps`, plus apt `build-essential pkg-config cmake libopus-dev` (`sphn`
+  has no aarch64 wheel and builds against Opus). Then:
+
+  ```bash
+  docker build -f deploy/Dockerfile --build-arg BASE_IMAGE=<your-base> -t voicestudio:arm64-cuda .
+  ```
+
+  The Dockerfile skips the cuDNN 8 compatibility step on aarch64 because NVIDIA
+  ships no aarch64 wheel for it, so CTranslate2-based ASR engines (faster-whisper,
+  WhisperX) report unavailable; PyTorch engines such as OmniVoice, CosyVoice and
+  `pytorch-whisper` use the GPU. This recipe is community-validated on v0.5.6,
+  not a supported or CI-tested image.
 
 ## Image tags
 
@@ -309,31 +325,6 @@ on the host. The backend inside the container binds to `0.0.0.0` so the
 host port mapping can forward — the host-side `127.0.0.1` binding is what
 enforces loopback-only.
 
-### Worker-only GPU container
-
-To lend a headless GPU to VoiceStudio running on another machine, generate a
-join code on that control plane and start one of the worker profiles:
-
-```bash
-# NVIDIA
-OMNIVOICE_WORKER_TOKEN='ovw_…' docker compose \
-  -f deploy/docker-compose.yml --profile worker-gpu up -d
-
-# AMD / ROCm
-OMNIVOICE_WORKER_TOKEN='ovw_…' docker compose \
-  -f deploy/docker-compose.yml --profile worker-rocm up -d
-```
-
-These profiles publish no HTTP port and require no browser UI. The join code
-must advertise a LAN or private-overlay address the container can reach, not
-the control plane's `127.0.0.1`. Enrollment state persists in a dedicated
-volume, so the container reconnects after a restart even though the join code
-is single-use. Container health becomes green only after the control plane
-accepts that registration; a missing or invalid token stays unhealthy instead
-of reporting the generic web backend as ready. See [Remote GPU
-workers](../remote-workers.md) for enrollment, approval, routing, and security
-details.
-
 ## LAN access
 
 <a id="lan-access"></a>
@@ -362,9 +353,16 @@ prebuilt image via `docker run -e` (the older `VITE_OMNIVOICE_API` is inlined at
 ```bash
 docker run -e OMNIVOICE_API_KEY="$OMNIVOICE_API_KEY" \
   -e OMNIVOICE_PUBLIC_API_BASE=https://api.your-host.example \
+  -e OMNIVOICE_ALLOWED_ORIGINS=https://ui.your-host.example \
   -p 0.0.0.0:3900:3900 \
   ghcr.io/debpalash/voicestudio:stable
 ```
+
+List the UI's origin in `OMNIVOICE_ALLOWED_ORIGINS` so the API accepts its
+requests. Video previews and download links send no `Origin`; the API accepts
+them when their `Referer` is that origin, so keep the browser's default
+referrer policy on the UI host (a proxy that sets `Referrer-Policy: no-referrer`
+breaks them).
 
 > `OMNIVOICE_PUBLIC_API_BASE` must be a plain `http(s)://…` URL; anything else
 > is ignored and the app falls back to same-origin. If you build from source you
@@ -420,6 +418,15 @@ as root, so files it adds there are root-owned on the host.
   to stay local) plus authentication. If you front
   the container with your own auth proxy on loopback, set `OMNIVOICE_SERVER_MODE=0`
   to re-enable the strict gate.
+- **"Request refused: VoiceStudio was addressed by an unrecognized host name":**
+  without an API key, the backend answers only to `localhost`, IP addresses and
+  configured names, so another website cannot rebind its domain onto it. Open
+  it by IP address, sign in with the API key, or add the name with
+  `-e OMNIVOICE_ALLOWED_HOSTS=nas.lan` (see
+  [API authentication](../api-auth.md#requests-from-other-websites-and-host-names)).
+- **URL import refused as a private network address:** imports fetch public
+  addresses only. To import from a media server on your network, set
+  `-e OMNIVOICE_ALLOW_PRIVATE_URL_IMPORTS=1`.
 - **Media-preview 404 in LAN mode:** see the [LAN access](#lan-access) section
   above — the `window.location.host` fix shipped in v0.3.
 - **GPU not detected (NVIDIA):** verify `docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu22.04 nvidia-smi` succeeds first.

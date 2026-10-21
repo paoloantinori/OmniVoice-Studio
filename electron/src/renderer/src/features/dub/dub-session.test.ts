@@ -7,6 +7,7 @@ import {
   applyDubTranslationRows,
   uploadDub,
   setDubProduction,
+  setDubFitOptions,
   dubSession,
   generateDub,
   resumeDub,
@@ -357,6 +358,47 @@ it('resumes the existing generation task instead of generating duplicate audio',
   expect(dubSession.state).toMatchObject({ phase: 'done', tracks: ['fr'], recovery: null });
 });
 
+it('drops QC marks measured on the previous track when a generation completes', async () => {
+  vi.mocked(apiJson).mockClear().mockResolvedValueOnce({ status: 'done' });
+  vi.mocked(consumeTaskStream)
+    .mockClear()
+    .mockImplementationOnce(async (_path, emit) => {
+      emit({ type: 'done', tracks: ['fr'], sync_scores: [1] });
+    });
+  dubSession.setState((current) => ({
+    ...current,
+    jobId: 'qc-job',
+    taskId: 'qc-task',
+    phase: 'editing',
+    recovery: 'generating',
+    segments: [
+      {
+        id: '1',
+        start: 0,
+        end: 2,
+        text: 'Bonjour',
+        text_original: 'Hello',
+        qc_drift: 0.9,
+        qc_flagged: true,
+        qc_recognized: 'Bonsoir',
+        qc_measured_start: 0.2,
+        qc_measured_end: 1.7,
+      },
+    ],
+  }));
+  await resumeDub();
+  const [segment] = dubSession.state.segments;
+  expect(segment).toMatchObject({ id: '1', text: 'Bonjour', sync_ratio: 1 });
+  for (const field of [
+    'qc_drift',
+    'qc_flagged',
+    'qc_recognized',
+    'qc_measured_start',
+    'qc_measured_end',
+  ])
+    expect(segment).not.toHaveProperty(field);
+});
+
 it('preserves a disconnected generation and blocks edits and duplicate generation', async () => {
   dubSession.setState((current) => ({
     ...current,
@@ -562,6 +604,24 @@ it('uses saved Smart Fit overrides only for Smart Fit generation', async () => {
       strategy === 'smart_fit' ? { allow_video_retime: false, audio_rate_cap: 1.3 } : undefined,
     );
   }
+});
+
+it('sets and clears Smart Fit speed limits, keeping the rest of the overrides', () => {
+  dubSession.setState((current) => ({
+    ...current,
+    phase: 'editing',
+    recovery: null,
+    fitOptions: { allow_video_retime: false },
+  }));
+  setDubFitOptions({ min_audio_rate: 0.7 });
+  setDubFitOptions({ audio_rate_cap: 1.3 });
+  expect(dubSession.state.fitOptions).toEqual({
+    allow_video_retime: false,
+    min_audio_rate: 0.7,
+    audio_rate_cap: 1.3,
+  });
+  setDubFitOptions({ min_audio_rate: undefined, audio_rate_cap: undefined });
+  expect(dubSession.state.fitOptions).toEqual({ allow_video_retime: false });
 });
 
 it('does not recreate a cleared draft from a pending write or pagehide', async () => {
@@ -775,7 +835,6 @@ it.each([
   'validates only requested dub regeneration languages: $regenOnly',
   async ({ regenOnly, allowed, silent }) => {
     const { queryClient } = await import('@/lib/query');
-    queryClient.setQueryData(['workers', 'target', 'dub'], { active: { remote: false } });
     queryClient.setQueryData(['engines'], {
       tts: { active: 'test', backends: [{ id: 'test', supported_language_names: ['English'] }] },
     });
@@ -821,7 +880,6 @@ it.each([
         expect(apiJson).not.toHaveBeenCalled();
       }
     } finally {
-      queryClient.removeQueries({ queryKey: ['workers', 'target', 'dub'], exact: true });
       queryClient.removeQueries({ queryKey: ['engines'], exact: true });
       resetDubSession();
     }

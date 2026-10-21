@@ -57,10 +57,15 @@ class FitOptions(BaseModel):
     audio_rate_cap: Optional[float] = None       # default 1.5
     video_slow_cap: Optional[float] = None       # default 2.0
     gap_guard_s: Optional[float] = None          # default 0.05
+    # Floor for slowing a short line toward its slot; 1.0 turns the fill off.
+    # Default is the server's OMNIVOICE_UNDERRUN_MIN_RATE (0.85).
+    min_audio_rate: Optional[float] = Field(default=None, ge=0.5, le=1.0)
     allow_video_retime: Optional[bool] = None    # default True
 
 class DubRequest(BaseModel):
-    segments: List[DubSegment]
+    # An empty request has no speech to render; publishing it would replace
+    # the language's track with silence.
+    segments: List[DubSegment] = Field(min_length=1)
     language: str = "Auto"
     language_code: str = "und"  # ISO 639-1 for ffmpeg metadata (e.g. "es", "fr", "de")
     instruct: str = ""

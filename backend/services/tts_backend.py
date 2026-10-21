@@ -816,8 +816,13 @@ def _reference_duration_cached(path: str, _mtime_ns: int, _size: int) -> Optiona
     except Exception:  # noqa: BLE001 — fall through to ffmpeg
         pass
     try:
+        from core.url_safety import is_manifest_file
         from pydub import AudioSegment
 
+        # pydub's ffmpeg call cannot take input options, so a playlist named
+        # like audio is refused here rather than given to ffmpeg to follow.
+        if is_manifest_file(path):
+            return None
         return float(AudioSegment.from_file(path).duration_seconds)
     except Exception:  # noqa: BLE001 — unknown length: callers keep old behavior
         return None
@@ -1078,8 +1083,11 @@ def _read_reference_mono(path: str):
     if audio is None:
         try:
             import numpy as np
+            from core.url_safety import is_manifest_file
             from pydub import AudioSegment
 
+            if is_manifest_file(path):  # never hand a playlist to ffmpeg
+                return None
             segment = AudioSegment.from_file(path)
             sr = int(segment.frame_rate)
             samples = np.array(segment.get_array_of_samples(), dtype=np.float32)
@@ -1221,6 +1229,41 @@ def _reuse_or_rank_passage(ref_audio: str) -> Optional[tuple[str, str]]:
             if path is not None:
                 return path, recalled[1]
     return _omnivoice_installed_passage(ref_audio)
+
+
+def prepare_reference_passage(ref_audio) -> bool:
+    """Rank a long reference's best 15 s window NOW, off the generate clock.
+
+    Picking the window runs the installed recognizer over up to five 15 s
+    windows. On a CPU that is minutes, and when it ran inside the engine call
+    it was charged to the generate budget: the job was then abandoned with
+    "TTS generate exceeded 300s" before a single sample was synthesized
+    (#2764's log shows a CPU Whisper large-v3 transcribing the voice just
+    before). The choice is remembered per recognizer and file version
+    (``_recall_passage``), so the engine call that follows recalls it for free.
+
+    Returns True when a passage was chosen or remembered. Never raises, and a
+    clip that needs no window (<= the transcript limit) is a no-op.
+    """
+    if not isinstance(ref_audio, str):
+        return False
+    try:
+        from omnivoice.utils.audio import CLONE_REF_TEXT_MAX_SECONDS
+
+        duration = reference_duration_s(ref_audio)
+        if duration is None or duration <= CLONE_REF_TEXT_MAX_SECONDS:
+            return False
+        selected = _reuse_or_rank_passage(ref_audio)
+    except Exception:  # noqa: BLE001 — the engine ranks inline as before
+        logger.debug("reference passage pre-ranking failed", exc_info=True)
+        return False
+    if selected is None:
+        return False
+    try:
+        os.remove(selected[0])
+    except OSError:
+        logger.debug("failed to remove reference window")
+    return True
 
 
 def omnivoice_inline_reference(ref_audio, ref_text):
@@ -1431,7 +1474,11 @@ def generate_with_cached_ref(model, *, ref_audio, ref_text, **gen_kw):
     # look the cache up, but never insert — see _get_clone_prompt(store=). MUST
     # be popped: the model's generate() has an explicit signature and would
     # TypeError on an unknown kwarg.
-    with engine_in_use(OmniVoiceBackend(model=model)):
+    from services.model_manager import tts_inference
+
+    # tts_inference: no device move of the shared model while this runs, and
+    # it is restored first if an offload left it in RAM (#2618).
+    with engine_in_use(OmniVoiceBackend(model=model)), tts_inference():
         cache_ref = bool(gen_kw.pop("cache_ref", True))
         # Stays in gen_kw too: the model needs it on the inline branch, and it is inert
         # on the prompt branch (that prompt is already encoded).
@@ -1547,6 +1594,13 @@ class OmniVoiceBackend(TTSBackend):
 
     def _ensure_loaded(self):
         if self._model is not None:
+            # The cached instance skips get_model(), and with it the placement
+            # heal: put the shared model back on its device if the opt-in
+            # post-generation offload (#2618) or an unbalanced ASR offload
+            # (#1191) left it in RAM. One parameter probe when it is in place.
+            from services.model_manager import ensure_tts_on_device
+
+            ensure_tts_on_device()
             return
         # Reuse model_manager's cached instance so we don't double-load.
         from services.model_manager import get_model
@@ -1607,7 +1661,14 @@ class OmniVoiceBackend(TTSBackend):
         self._ensure_loaded()
         if not texts:
             return []
+        from services.model_manager import tts_inference
 
+        # Holds the shared model in place for prompt encoding + the batch
+        # generate (an offload can't move it mid-batch; #2618).
+        with tts_inference():
+            return self._generate_batch_on_model(texts, **kw)
+
+    def _generate_batch_on_model(self, texts: list[str], **kw) -> list[torch.Tensor]:
         def _items(value):
             if isinstance(value, list):
                 return value
@@ -1674,7 +1735,7 @@ class OmniVoiceBackend(TTSBackend):
         Delegates to ``model_manager.unload_shared_model`` rather than clearing
         the singleton here: this path used to free the device caches *before*
         dropping the shared reference, which frees nothing, and it is the path
-        the idle sweep on a headless worker node runs (#1495)."""
+        used by the idle engine sweep (#1495)."""
         self._model = None
         clear_clone_prompt_cache()  # #427: drop cached prompts so VRAM is freed
         try:
@@ -3526,6 +3587,14 @@ def voice_design_support(cls) -> Optional[bool]:
     return value if isinstance(value, bool) else None
 
 
+def preset_voices_of(cls) -> list[str]:
+    """Built-in voice ids an engine class exposes for selection (empty if none)."""
+    voices = getattr(cls, "PRESET_VOICES", None)
+    if not isinstance(voices, (list, tuple)):
+        return []
+    return [v for v in voices if isinstance(v, str)]
+
+
 def list_backends(*, include_hidden: bool = False) -> list[dict]:
     """Enumerate the engine catalogue with each backend's availability state.
 
@@ -3558,6 +3627,8 @@ def list_backends(*, include_hidden: bool = False) -> list[dict]:
           "instruct_vocabulary": "tags" | "freeform",  # OmniVoice tag set vs model-native text
           "supports_voice_design": Optional[bool],  # False = needs a reference clip;
                                                     #   None = undeclared (design allowed)
+          "preset_voices":  list[str],              # built-in voice ids a request may pick (``voice``); [] = none
+          "default_voice":  Optional[str],          # preset used when none is picked
           "max_ref_seconds": Optional[float],       # seconds of a clone clip the engine uses
           "ref_strategy": Optional[str],            # "best_window" | "head" | "full"; None = unverified
           "effective_device": str,                  # device this engine uses on THIS host
@@ -3689,6 +3760,8 @@ def list_backends(*, include_hidden: bool = False) -> list[dict]:
             # Reference-length truth (#2281): how much of a clone clip the
             # engine really uses and how it picks it. None = not verified.
             "max_ref_seconds": getattr(cls, "max_ref_seconds", None),
+            "preset_voices": preset_voices_of(cls),
+            "default_voice": getattr(cls, "DEFAULT_VOICE", None) if preset_voices_of(cls) else None,
             "ref_strategy": getattr(cls, "ref_strategy", None),
             "install_hint": _INSTALL_HINTS.get(bid),
             # Exact `export VAR=...` line for path-gated opt-in engines, or None.
@@ -4049,6 +4122,38 @@ def reset_active_backend() -> None:
                            type(inst).__name__, exc)
 
 
+def ensure_engine_licence(cls) -> None:
+    """Refuse a TTS engine whose gated model licences the user has not accepted.
+
+    Checked on every resolution, not only at construction, so revoking
+    acceptance also stops an already-cached instance. Raises
+    ``ModelLicenceNotAccepted`` before any weights load or sidecar starts.
+    """
+    from services.model_acceptance import ensure_engine_accepted
+
+    engine_id = getattr(cls, "id", None)
+    if not engine_id:
+        return
+    try:
+        identity = cls.configured_identity()
+    except Exception:  # noqa: BLE001 — unknown model: gate every model the engine ships
+        identity = None
+    ensure_engine_accepted(engine_id, identity)
+
+
+def ensure_active_engine_licence() -> None:
+    """:func:`ensure_engine_licence` for the configured engine, before any routing.
+
+    For job entry points that may render remotely and so never reach the local
+    instance cache. An unknown engine id is left to the caller's own error.
+    """
+    try:
+        cls = get_backend_class(active_backend_id())
+    except ValueError:
+        return
+    ensure_engine_licence(cls)
+
+
 def get_active_tts_backend(*, model=None) -> TTSBackend:
     """Return the configured backend, reusing a cached instance and releasing
     the previous engine on a switch (MM2-01).
@@ -4066,6 +4171,9 @@ def get_active_tts_backend(*, model=None) -> TTSBackend:
     """
     global _active_instance, _active_instance_id, _active_mlx_model_key
     bid = active_backend_id()
+    cls = get_backend_class(bid)
+    # Before the switch below: a refused engine must not unload the working one.
+    ensure_engine_licence(cls)
 
     mlx_model_key = None
     if bid == "mlx-audio":
@@ -4093,7 +4201,6 @@ def get_active_tts_backend(*, model=None) -> TTSBackend:
         _active_instance_id = None
         _active_mlx_model_key = None
 
-    cls = get_backend_class(bid)
     if cls is OmniVoiceBackend and model is not None:
         # Per-call view over the already-loaded shared singleton; don't cache it
         # (the model lifecycle is owned by model_manager), but the switch above
@@ -4214,6 +4321,7 @@ def get_engine_instance(cls, *, now: Optional[float] = None):
     an extra sidecar process the first time the lock is acquired. One instance
     per process is the right move.
     """
+    ensure_engine_licence(cls)
     stale = None
     with _ENGINE_CACHE_LOCK:
         inst = _ENGINE_INSTANCES.get(cls)
@@ -4246,11 +4354,8 @@ def _built_for_other_model(cls, inst) -> bool:
 def get_engine_instance_for(engine_id: str, *, now: Optional[float] = None):
     """Cached instance of the TTS engine registered under ``engine_id``.
 
-    Deliberately NOT :func:`get_active_tts_backend`: that resolves
-    ``active_backend_id()``, i.e. *this machine's* Settings preference. On a
-    remote worker that would run whatever the worker's owner happens to prefer
-    while the control plane's slots, breaker history and result metadata are
-    keyed to the engine it believes ran — wrong audio, silently.
+    Deliberately NOT :func:`get_active_tts_backend`: callers provide the exact
+    engine identity instead of resolving the current Settings preference.
     """
     return get_engine_instance(get_backend_class(engine_id), now=now)
 
@@ -4340,6 +4445,7 @@ async def resolve_generation_backend(
             "Check Model Catalogue or the OMNIVOICE_TTS_BACKEND env var."
         ) from e
 
+    ensure_engine_licence(backend_cls)
     try:
         ok, msg = backend_cls.is_available()
     except Exception as exc:  # noqa: BLE001 — surface as an actionable ValueError

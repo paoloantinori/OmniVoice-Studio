@@ -18,7 +18,7 @@ Design notes (single source of truth for the choices):
   ``pip install git+https://…`` path was rejected because the engine
   *directory* must exist on disk anyway: the sidecar resolves its venv
   and model weights relative to it.
-* **Managed install root:** ``DATA_DIR/engines/<engine_id>/`` — always
+* **Managed install root:** ``DATA_DIR/engines/<engine_id>/`` (or ``$OMNIVOICE_ENGINES_DIR/<engine_id>/``) — always
   user-writable (works in frozen/packaged builds where ``backend/`` is
   read-only), survives app updates, and never collides with a user's own
   clone. A user-managed install (env var already pointing at their clone)
@@ -60,7 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple, Optional
 
-from core.config import DATA_DIR
+from core.config import DATA_DIR, get_engines_dir
 from core.contained_subprocess import OwnedPopen, WindowsJobPopen, spawn_owned
 
 logger = logging.getLogger("omnivoice.sidecar_install")
@@ -446,7 +446,10 @@ SPECS: dict[str, SidecarSpec] = {
         source_revision="934d6826b084c46a0d033402174d5f8ac4ed2519",
         source_required_path="pyproject.toml",
         venv_args=("--python", "3.11"),
-        install_args=("-e", "{checkout}[torch-runtime]"),
+        # == permits the +cu128 decoder, which requires NVIDIA NPP even
+        # for CPU reference-audio decoding. === excludes that local build.
+        install_args=("-e", "{checkout}[torch-runtime]", "torchcodec===0.8.1"),
+        install_revision="cpu-decoder-v1",
         uses_cuda_index=True,
         host_supported=_moss_host,
         docs_path="docs/engines/moss-tts-v15.md",
@@ -671,14 +674,13 @@ SPECS: dict[str, SidecarSpec] = {
         ),
         venv_args=("--python", "3.10"),
         install_args=("-r", _COSYVOICE_REQUIREMENTS, "{checkout}/third_party/PyWorld"),
-        install_revision="inference-imports-v2",
+        install_revision="security-floors-v3",
         torch_pins=("torch==2.7.0", "torchaudio==2.7.0"),
         weights_repo_id="FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
         weights_revision="29e01c4e8d000f4bcd70751be16fa94bf3d85a18",
         weights_subdir="pretrained_models/Fun-CosyVoice3-0.5B",
         weights_config_names=("cosyvoice3.yaml",),
-        # Also a Model Catalogue download, used by the in-process engine and
-        # by remote workers that run it.
+        # Also a Model Catalogue download used by the in-process engine.
         weights_catalogue_download=True,
         weights_allow_patterns=(
             "cosyvoice3.yaml", "config.json", "configuration.json",
@@ -745,7 +747,7 @@ def persistent_env_vars() -> set[str]:
 
 def managed_root(spec: SidecarSpec) -> Path:
     """Per-engine managed install root (checkout lives inside it)."""
-    return Path(DATA_DIR) / "engines" / spec.engine_id
+    return Path(get_engines_dir(DATA_DIR)) / spec.engine_id
 
 
 def managed_checkout(spec: SidecarSpec) -> Path:
@@ -1422,7 +1424,7 @@ def _source_present(spec: SidecarSpec, checkout: Path) -> bool:
         return True
     try:
         marker = (checkout / _SOURCE_REVISION_MARKER).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return marker == spec.source_revision
 
@@ -1482,7 +1484,7 @@ def _extra_source_present(extra: ExtraSource, dest: Path) -> bool:
         return False
     try:
         marker = (dest / _SOURCE_REVISION_MARKER).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return marker == extra.revision
 
@@ -1598,7 +1600,7 @@ def _step_create_venv(spec: SidecarSpec, job: dict) -> None:
     # Keep uv's cache on the engines volume (D:-install class) — see
     # uv_subprocess_env. The cache parent is the shared engines root, so
     # every sidecar engine reuses one cache.
-    uv_env = uv_subprocess_env(Path(DATA_DIR) / "engines")
+    uv_env = uv_subprocess_env(Path(get_engines_dir(DATA_DIR)))
     rc = _run_logged(job, [uv, "venv", str(venv_dir), *spec.venv_args],
                      timeout=_UV_VENV_TIMEOUT_S, env=uv_env)
     if rc != 0 or not py.is_file():
@@ -1646,7 +1648,7 @@ def _step_install_deps(spec: SidecarSpec, job: dict) -> None:
         job,
         [uv, "pip", "install", "--python", str(py), *target],
         timeout=_UV_PIP_INSTALL_TIMEOUT_S,
-        env=uv_subprocess_env(Path(DATA_DIR) / "engines"),
+        env=uv_subprocess_env(Path(get_engines_dir(DATA_DIR))),
     )
     if rc != 0:
         if _output_shows_disk_full(job.get("_last_run_output") or ()):
@@ -1727,7 +1729,7 @@ def _weights_present(spec: SidecarSpec) -> bool:
     wdir = managed_checkout(spec) / spec.weights_subdir
     try:
         marker = (wdir / _WEIGHTS_COMPLETE_MARKER).read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     expected = [spec.weights_repo_id or "", spec.weights_revision or ""]
     actual = marker[:2] if len(marker) >= 2 else marker + [""]
@@ -1771,6 +1773,7 @@ def _step_fetch_weights(spec: SidecarSpec, job: dict) -> None:
 
     from huggingface_hub import snapshot_download
     from services import endpoint_race
+    from services.hf_auth import token_for_endpoint
     from services.token_resolver import resolve as resolve_token
     from utils import hf_progress
 
@@ -1803,16 +1806,17 @@ def _step_fetch_weights(spec: SidecarSpec, job: dict) -> None:
         # discovery, so gated engine weights 401 for a user whose token lives
         # in VoiceStudio's settings rather than HF's own cache (#2163).
         _resolved = resolve_token()
+        endpoint = endpoint_race.effective_endpoint()
         kwargs: dict = {
             "repo_id": spec.weights_repo_id,
             "local_dir": str(wdir),
-            "token": _resolved.token if _resolved else None,
+            # Hugging Face hosts only — a mirror never receives the token.
+            "token": token_for_endpoint(endpoint, _resolved.token if _resolved else None),
         }
         if spec.weights_revision:
             kwargs["revision"] = spec.weights_revision
         if spec.weights_allow_patterns:
             kwargs["allow_patterns"] = list(spec.weights_allow_patterns)
-        endpoint = endpoint_race.effective_endpoint()
         if endpoint:
             kwargs["endpoint"] = endpoint
         tqdm_cls = hf_progress.tracked_tqdm_class()

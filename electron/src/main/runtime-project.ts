@@ -3,27 +3,26 @@ export { nvidiaDriverPresent } from '../../scripts/torch-variant.mjs';
 import { clearCtranslate2ExecutableStack } from '../../scripts/native-compat.mjs';
 export { clearCtranslate2ExecutableStack } from '../../scripts/native-compat.mjs';
 import { downloadProxyEnv } from './proxy-env';
+import { DIRECTORY_RENAME, renameWithRetry } from './rename-retry';
 import { downloadRuntimeInstaller } from './runtime-download';
 import { asciiSafePthFiles } from './pth-ascii';
 import { scrubText } from '../shared/utils/scrub';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  cp,
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  stat,
-  statfs,
-  writeFile,
-} from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // The web UI is not staged: the backend serves it straight from the app's
 // resources via OMNIVOICE_FRONTEND_DIST, so it always matches this version.
-const SOURCES = ['backend', 'omnivoice', 'pyproject.toml', 'uv.lock', 'README.md', 'LICENSE'];
+const SOURCES = [
+  'backend',
+  'config',
+  'omnivoice',
+  'pyproject.toml',
+  'uv.lock',
+  'README.md',
+  'LICENSE',
+];
 export const UV_VERSION = '0.12.13';
 export const CUDNN8_COMPAT_PIN = 'nvidia-cudnn-cu12==8.9.7.29';
 export const ROCM_TORCH_INDEX = 'https://download.pytorch.org/whl/rocm6.4';
@@ -273,20 +272,44 @@ async function ensureCudnn8Compat(
   run: RuntimeRunner,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
+  variant: TorchVariant,
 ): Promise<void> {
   if (process.platform === 'darwin') return;
   const python = runtimePython(project);
   const script = [
     'import json, sysconfig',
-    "device = 'unknown'",
-    'try:',
-    '    import torch',
-    "    device = 'hip' if getattr(torch.version, 'hip', None) else ('cuda' if torch.cuda.is_available() else 'none')",
-    'except Exception:',
-    '    pass',
-    `print('${CUDNN8_PROBE_PREFIX}' + json.dumps({'device': device, 'sitePackages': sysconfig.get_paths()['purelib']}))`,
+    // CPU and ROCm installs cannot need CUDA compatibility libraries. Avoid
+    // importing native Torch just to rediscover that fact (#2942), while still
+    // finding site-packages for the Linux executable-stack repair below.
+    ...(variant === 'default'
+      ? [
+          "device = 'unknown'",
+          'try:',
+          '    import torch',
+          "    device = 'hip' if getattr(torch.version, 'hip', None) else ('cuda' if torch.cuda.is_available() else 'none')",
+          'except Exception:',
+          '    pass',
+        ]
+      : [`device = '${variant === 'rocm' ? 'hip' : 'none'}'`]),
+    `print('${CUDNN8_PROBE_PREFIX}' + json.dumps({'device': device, 'sitePackages': sysconfig.get_paths()['purelib']}), flush=True)`,
+    // Skip interpreter teardown: unloading native Torch/CUDA DLLs at exit is
+    // where Windows access violations (0xC0000005) surface after the result
+    // has already been printed (#2942).
+    'import os',
+    'os._exit(0)',
   ].join('\n');
-  const probe = parseCudnn8Probe(await run(python, ['-c', script], project, env));
+  // The probe is advisory. A native crash inside it must never abort runtime
+  // setup: fall back to "no CUDA compat libraries needed" and let the real
+  // import verification below decide whether the runtime works.
+  let probeOutput: string | void;
+  try {
+    probeOutput = await run(python, ['-c', script], project, env);
+  } catch (error) {
+    signal.throwIfAborted();
+    probeOutput = (error as { stdout?: string }).stdout;
+    if (!parseCudnn8Probe(probeOutput)) return;
+  }
+  const probe = parseCudnn8Probe(probeOutput);
   signal.throwIfAborted();
   if (!probe) return;
   await clearCtranslate2ExecutableStack(probe.sitePackages);
@@ -457,8 +480,34 @@ export async function runtimeCompatible(bundle: string, project: string): Promis
   }
 }
 
+const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+/** Mirror `source` onto `target` file by file, for a folder Windows will not rename
+ *  (a scanner, OneDrive or a lingering backend holds a handle inside it, #3010, #2669).
+ *  Files can be overwritten where a folder rename cannot; files the new bundle no
+ *  longer ships are pruned best-effort. */
+async function mirrorInPlace(source: string, target: string): Promise<void> {
+  await cp(source, target, { recursive: true, force: true });
+  const walk = async (rel: string): Promise<void> => {
+    for (const entry of await readdir(join(target, rel), { withFileTypes: true })) {
+      const next = join(rel, entry.name);
+      const kept = await stat(join(source, next)).then(
+        () => true,
+        () => false,
+      );
+      if (!kept) await rm(join(target, next), { recursive: true, force: true }).catch(() => {});
+      else if (entry.isDirectory()) await walk(next);
+    }
+  };
+  await walk('').catch(() => {});
+}
+
 /** Replace only bundled code. The interpreter, models and user data are never removed. */
-export async function stageRuntimeSources(bundle: string, project: string): Promise<void> {
+export async function stageRuntimeSources(
+  bundle: string,
+  project: string,
+  renameDirectory: typeof renameWithRetry = renameWithRetry,
+): Promise<void> {
   await mkdir(project, { recursive: true });
   for (const name of SOURCES) {
     const target = join(project, name);
@@ -470,20 +519,26 @@ export async function stageRuntimeSources(bundle: string, project: string): Prom
       filter: (source) => !source.split(/[\\/]/).includes('__pycache__'),
     });
     await rm(previous, { recursive: true, force: true });
-    let moved = false;
     try {
-      await rename(target, previous);
-      moved = true;
+      let moved = false;
+      try {
+        await renameDirectory(target, previous, DIRECTORY_RENAME);
+        moved = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      try {
+        await renameDirectory(pending, target, DIRECTORY_RENAME);
+      } catch (error) {
+        if (moved) await renameDirectory(previous, target, DIRECTORY_RENAME);
+        throw error;
+      }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (!LOCKED.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      await mirrorInPlace(pending, target);
     }
-    try {
-      await rename(pending, target);
-    } catch (error) {
-      if (moved) await rename(previous, target);
-      throw error;
-    }
-    await rm(previous, { recursive: true, force: true });
+    await rm(pending, { recursive: true, force: true }).catch(() => {});
+    await rm(previous, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -535,6 +590,10 @@ export async function installRuntime(
     ))
   )
     uv = privateUv;
+  // #2971: uv and pip unpack wheels into the temp dir. Left at the system default
+  // it fills the system drive even when the runtime was placed on another one.
+  const scratch = join(project, '..', '.tmp');
+  await mkdir(scratch, { recursive: true });
   const env: NodeJS.ProcessEnv = {
     ...downloadProxyEnv(),
     ...(await runtimeDownloadEnv(region, signal)),
@@ -543,6 +602,9 @@ export async function installRuntime(
     // rebuild a broken venv without paying the multi-gigabyte transfer twice.
     UV_CACHE_DIR: join(project, '..', '.uv-cache'),
     UV_PYTHON_INSTALL_DIR: join(project, '..', '.python'),
+    TEMP: scratch,
+    TMP: scratch,
+    TMPDIR: scratch,
   };
   if (!uv) {
     phase('downloading_uv');
@@ -696,7 +758,7 @@ export async function installRuntime(
     );
     signal.throwIfAborted();
   }
-  await ensureCudnn8Compat(uv, project, run, env, signal);
+  await ensureCudnn8Compat(uv, project, run, env, signal, torch.variant);
   signal.throwIfAborted();
   // A non-English profile path in uv's editable .pth crashes Python 3.11 at
   // startup on a non-UTF-8 Windows code page (#1783).
@@ -718,6 +780,6 @@ export async function promoteLegacyRuntimeCaches(project: string): Promise<void>
       stat(shared).catch(() => null),
     ]);
     if (!legacyInfo?.isDirectory() || sharedInfo) continue;
-    await rename(legacy, shared);
+    await renameWithRetry(legacy, shared, DIRECTORY_RENAME);
   }
 }

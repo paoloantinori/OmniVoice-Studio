@@ -15,6 +15,7 @@ export default defineConfig({
   plugins: [react()],
   define: {
     __APP_VERSION__: JSON.stringify('0.0.0-test'),
+    __DISTRIBUTION_TARGET__: JSON.stringify('direct'),
     __WEB_DEPLOYMENT__: false,
   },
   resolve: {
@@ -34,6 +35,7 @@ export default defineConfig({
       'src/main/**/*.test.{ts,tsx}',
       'src/renderer/**/*.test.{ts,tsx}',
       'src/shared/repair-request.test.ts',
+      'src/shared/download-failure.test.ts',
     ],
     css: false,
   },
