@@ -8,7 +8,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "mac-app-store.yml"
 
 
 def load_workflow():
-    return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
 def test_workflow_is_manual_private_and_distribution_scoped():
@@ -16,7 +16,7 @@ def test_workflow_is_manual_private_and_distribution_scoped():
     assert set(workflow["on"]) == {"workflow_dispatch"}
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["env"]["VOICESTUDIO_DISTRIBUTION"] == "mac-app-store"
-    source = WORKFLOW.read_text()
+    source = WORKFLOW.read_text(encoding="utf-8")
     assert "--publish never" in source
     assert "altool" not in source
     assert "notarytool" not in source
@@ -35,6 +35,9 @@ def test_workflow_enforces_compliance_signing_and_provenance():
     assert "Save private App Store handoff" in names
     build = next(step for step in package["steps"] if step.get("name") == "Build signed sandbox packages")
     assert set(build["env"]) == {
+        "SUPERMETRY_APP_ID",
+        "SUPERMETRY_INGEST_KEY",
+        "SUPERMETRY_APP_HOST",
         "CSC_LINK",
         "CSC_KEY_PASSWORD",
         "CSC_INSTALLER_LINK",

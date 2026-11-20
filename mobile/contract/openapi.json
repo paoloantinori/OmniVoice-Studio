@@ -1231,6 +1231,18 @@
       ],
       "title": "Emo Vector"
      },
+     "emotion": {
+      "anyOf": [
+       {
+        "maxLength": 200,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Emotion"
+     },
      "engine": {
       "anyOf": [
        {
@@ -2650,6 +2662,17 @@
       ],
       "title": "Lang"
      },
+     "language": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Language"
+     },
      "segments": {
       "items": {
        "additionalProperties": true,
@@ -2712,6 +2735,31 @@
      "repo_id"
     ],
     "title": "InstallModelRequest",
+    "type": "object"
+   },
+   "JobEventWatermark": {
+    "properties": {
+     "created_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created At"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "seq",
+     "created_at"
+    ],
+    "title": "JobEventWatermark",
     "type": "object"
    },
    "LocalValue": {
@@ -3009,6 +3057,18 @@
    },
    "LongformSpan": {
     "properties": {
+     "emotion": {
+      "anyOf": [
+       {
+        "maxLength": 200,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Emotion"
+     },
      "join": {
       "anyOf": [
        {
@@ -3166,6 +3226,55 @@
      "text"
     ],
     "title": "ParseSubtitleTextRequest",
+    "type": "object"
+   },
+   "PersistedJobEvent": {
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "number"
+     },
+     "payload": {
+      "title": "Payload",
+      "type": "string"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "seq",
+     "created_at",
+     "payload"
+    ],
+    "title": "PersistedJobEvent",
+    "type": "object"
+   },
+   "PersistedJobEvents": {
+    "properties": {
+     "event_watermark": {
+      "$ref": "#/components/schemas/JobEventWatermark"
+     },
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/PersistedJobEvent"
+      },
+      "title": "Events",
+      "type": "array"
+     },
+     "job": {
+      "additionalProperties": true,
+      "title": "Job",
+      "type": "object"
+     }
+    },
+    "required": [
+     "job",
+     "events",
+     "event_watermark"
+    ],
+    "title": "PersistedJobEvents",
     "type": "object"
    },
    "PreflightCheck": {
@@ -3435,6 +3544,11 @@
       "title": "Language",
       "type": "string"
      },
+     "profile_id": {
+      "default": "",
+      "title": "Profile Id",
+      "type": "string"
+     },
      "replacement": {
       "default": "",
       "title": "Replacement",
@@ -3526,6 +3640,11 @@
       "title": "Entries",
       "type": "array"
      },
+     "profile_id": {
+      "default": "",
+      "title": "Profile Id",
+      "type": "string"
+     },
      "replace": {
       "default": false,
       "title": "Replace",
@@ -3550,6 +3669,17 @@
        }
       ],
       "title": "Language"
+     },
+     "profile_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Profile Id"
      },
      "text": {
       "title": "Text",
@@ -3864,6 +3994,28 @@
       "title": "Ok",
       "type": "boolean"
      },
+     "runtime_device": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Runtime Device"
+     },
+     "runtime_log": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Runtime Log"
+     },
      "sample_rate": {
       "anyOf": [
        {
@@ -3946,6 +4098,39 @@
      "disk_free_gb"
     ],
     "title": "SetupStatusResponse",
+    "type": "object"
+   },
+   "SfxRequest": {
+    "properties": {
+     "duration": {
+      "default": 10.0,
+      "description": "Seconds of audio, 1 to 30.",
+      "title": "Duration",
+      "type": "number"
+     },
+     "prompt": {
+      "description": "What the sound is, in English or Chinese.",
+      "title": "Prompt",
+      "type": "string"
+     },
+     "seed": {
+      "anyOf": [
+       {
+        "maximum": 2147483647.0,
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seed"
+     }
+    },
+    "required": [
+     "prompt"
+    ],
+    "title": "SfxRequest",
     "type": "object"
    },
    "SpeechAuthCapabilities": {
@@ -4293,7 +4478,7 @@
         "type": "null"
        }
       ],
-      "description": "'audio' streams raw audio bytes (the default); 'sse' streams `speech.audio.delta` / `speech.audio.done` server-sent events.",
+      "description": "'audio' streams raw audio bytes (the default); 'sse' streams `speech.audio.delta` / `speech.audio.done` server-sent events. PCM without an explicit duration is synthesized sentence by sentence.",
       "title": "Stream Format"
      },
      "voice": {
@@ -5356,6 +5541,117 @@
     "title": "_CudaDeviceBody",
     "type": "object"
    },
+   "_DiagnosticInput": {
+    "additionalProperties": false,
+    "properties": {
+     "category": {
+      "maxLength": 64,
+      "title": "Category",
+      "type": "string"
+     },
+     "engine_id": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Engine Id"
+     },
+     "error_code": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error Code"
+     },
+     "error_type": {
+      "default": "OtherError",
+      "maxLength": 64,
+      "title": "Error Type",
+      "type": "string"
+     },
+     "expected_epoch": {
+      "anyOf": [
+       {
+        "maxLength": 32,
+        "pattern": "^[a-f0-9]{32}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expected Epoch"
+     },
+     "frames": {
+      "anyOf": [
+       {
+        "maxLength": 1800,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Frames"
+     },
+     "source": {
+      "const": "renderer",
+      "title": "Source",
+      "type": "string"
+     },
+     "stage": {
+      "default": "other",
+      "maxLength": 64,
+      "title": "Stage",
+      "type": "string"
+     }
+    },
+    "required": [
+     "category",
+     "source"
+    ],
+    "title": "_DiagnosticInput",
+    "type": "object"
+   },
+   "_DiagnosticsBody": {
+    "additionalProperties": false,
+    "properties": {
+     "enabled": {
+      "description": "Separate explicit diagnostic consent; default OFF.",
+      "title": "Enabled",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "title": "_DiagnosticsBody",
+    "type": "object"
+   },
+   "_GgufResidentBody": {
+    "properties": {
+     "enabled": {
+      "description": "True to keep the GGUF runtime loaded between requests",
+      "title": "Enabled",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "title": "_GgufResidentBody",
+    "type": "object"
+   },
    "_HFMirrorBody": {
     "properties": {
      "mode": {
@@ -5483,6 +5779,18 @@
       "title": "Activate If Unset",
       "type": "boolean"
      },
+     "allow_plain_http": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Allow an API key over plain HTTP to a private-IP LAN host",
+      "title": "Allow Plain Http"
+     },
      "api_key": {
       "anyOf": [
        {
@@ -5575,6 +5883,20 @@
      "accepted"
     ],
     "title": "_LicenseAcceptBody",
+    "type": "object"
+   },
+   "_LocalModelBody": {
+    "properties": {
+     "authorization": {
+      "description": "One-shot native desktop authorization",
+      "title": "Authorization",
+      "type": "string"
+     }
+    },
+    "required": [
+     "authorization"
+    ],
+    "title": "_LocalModelBody",
     "type": "object"
    },
    "_ModelsDirBody": {
@@ -5917,6 +6239,78 @@
      "enabled"
     ],
     "title": "_TorchCompileBody",
+    "type": "object"
+   },
+   "_UiEventBody": {
+    "properties": {
+     "event": {
+      "maxLength": 64,
+      "title": "Event",
+      "type": "string"
+     },
+     "props": {
+      "additionalProperties": true,
+      "title": "Props",
+      "type": "object"
+     },
+     "screen": {
+      "anyOf": [
+       {
+        "maxLength": 96,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Screen"
+     }
+    },
+    "required": [
+     "event"
+    ],
+    "title": "_UiEventBody",
+    "type": "object"
+   },
+   "_VideoExportBody": {
+    "properties": {
+     "encoder": {
+      "anyOf": [
+       {
+        "enum": [
+         "software",
+         "hardware"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "software: libx264 (default); hardware: NVENC/QSV/AMF/VideoToolbox when available",
+      "title": "Encoder"
+     },
+     "max_resolution": {
+      "anyOf": [
+       {
+        "enum": [
+         "original",
+         "2160p",
+         "1440p",
+         "1080p",
+         "720p"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Cap for dub exports; only ever downscales. original = no cap",
+      "title": "Max Resolution"
+     }
+    },
+    "title": "_VideoExportBody",
     "type": "object"
    },
    "api__routers__sonitranslate__DubRequest": {
@@ -6946,6 +7340,46 @@
     ]
    }
   },
+  "/api/settings/analytics/event": {
+   "post": {
+    "description": "An event the interface reports. A no-op unless the user opted in; only\nallowlisted, content-free properties are forwarded.",
+    "operationId": "post_analytics_event_api_settings_analytics_event_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/_UiEventBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Analytics Event",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
   "/api/settings/asr-openai-compat": {
    "get": {
     "operationId": "get_asr_openai_compat_api_settings_asr_openai_compat_get",
@@ -7202,6 +7636,101 @@
     ]
    }
   },
+  "/api/settings/diagnostics": {
+   "get": {
+    "operationId": "get_diagnostics_api_settings_diagnostics_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Diagnostics",
+    "tags": [
+     "settings"
+    ]
+   },
+   "put": {
+    "operationId": "set_diagnostics_api_settings_diagnostics_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/_DiagnosticsBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Set Diagnostics",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
+  "/api/settings/diagnostics/event": {
+   "post": {
+    "operationId": "post_diagnostic_event_api_settings_diagnostics_event_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/_DiagnosticInput"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Diagnostic Event",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
   "/api/settings/dictation-refinement": {
    "get": {
     "description": "Current refinement config + whether an LLM backend is configured.",
@@ -7254,6 +7783,219 @@
      }
     },
     "summary": "Set Dictation Refinement",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
+  "/api/settings/engines/{family}/{engine_id}/local-model": {
+   "delete": {
+    "operationId": "clear_local_model_api_settings_engines__family___engine_id__local_model_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "family",
+      "required": true,
+      "schema": {
+       "title": "Family",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "engine_id",
+      "required": true,
+      "schema": {
+       "title": "Engine Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Clear Local Model",
+    "tags": [
+     "settings"
+    ]
+   },
+   "get": {
+    "operationId": "get_local_model_api_settings_engines__family___engine_id__local_model_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "family",
+      "required": true,
+      "schema": {
+       "title": "Family",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "engine_id",
+      "required": true,
+      "schema": {
+       "title": "Engine Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Local Model",
+    "tags": [
+     "settings"
+    ]
+   },
+   "put": {
+    "operationId": "set_local_model_api_settings_engines__family___engine_id__local_model_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "family",
+      "required": true,
+      "schema": {
+       "title": "Family",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "engine_id",
+      "required": true,
+      "schema": {
+       "title": "Engine Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/_LocalModelBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Set Local Model",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
+  "/api/settings/engines/{family}/{engine_id}/local-model/discover": {
+   "post": {
+    "description": "List direct child checkpoint candidates under one native-authorized folder.\n\nDiscovery is read-only: it never persists a candidate, loads an engine, or\ndownloads missing files. The capability is consumed even on failure.",
+    "operationId": "discover_local_models_api_settings_engines__family___engine_id__local_model_discover_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "family",
+      "required": true,
+      "schema": {
+       "title": "Family",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "engine_id",
+      "required": true,
+      "schema": {
+       "title": "Engine Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/_LocalModelBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Discover Local Models",
     "tags": [
      "settings"
     ]
@@ -8044,6 +8786,64 @@
     ]
    }
   },
+  "/api/settings/perf/gguf-resident": {
+   "get": {
+    "description": "Whether the OmniVoice GGUF runtime stays loaded between requests.",
+    "operationId": "get_gguf_resident_api_settings_perf_gguf_resident_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Gguf Resident",
+    "tags": [
+     "settings"
+    ]
+   },
+   "put": {
+    "description": "Persist the toggle. Turning it off stops a running server at once.",
+    "operationId": "set_gguf_resident_api_settings_perf_gguf_resident_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/_GgufResidentBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Set Gguf Resident",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
   "/api/settings/perf/offload-after-generation": {
    "get": {
     "description": "Whether the in-process TTS model moves to system RAM after generation.",
@@ -8336,6 +9136,117 @@
     "tags": [
      "settings"
     ]
+   }
+  },
+  "/api/settings/video-export": {
+   "get": {
+    "description": "How dub video exports are encoded and capped.",
+    "operationId": "get_video_export_api_settings_video_export_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Video Export",
+    "tags": [
+     "settings"
+    ]
+   },
+   "put": {
+    "description": "Persist either field. Applies from the next export, no restart.",
+    "operationId": "set_video_export_api_settings_video_export_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/_VideoExportBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Set Video Export",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
+  "/api/sfx/generate": {
+   "post": {
+    "description": "Generate one sound effect. Returns ``{id, audio_url, duration_s, gen_time_s, seed, engine}``.",
+    "operationId": "sfx_generate_api_sfx_generate_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SfxRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Sfx Generate"
+   }
+  },
+  "/api/sfx/status": {
+   "get": {
+    "operationId": "sfx_status_api_sfx_status_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Sfx Status"
    }
   },
   "/archetypes": {
@@ -8801,6 +9712,47 @@
     "summary": "Use Archetype"
    }
   },
+  "/audio/{audio_id}.mp3": {
+   "get": {
+    "description": "Serve the same render as /audio/<id>.wav, encoded as MP3 for export.\n\nUnlike Ogg/Opus this is a one-shot download, so it is not cached.",
+    "operationId": "generated_mp3_audio__audio_id__mp3_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "audio_id",
+      "required": true,
+      "schema": {
+       "title": "Audio Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "audio/mpeg": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Generated Mp3"
+   }
+  },
   "/audio/{audio_id}.ogg": {
    "get": {
     "description": "Serve the same render as /audio/<id>.wav, encoded as Ogg/Opus.",
@@ -8819,8 +9771,11 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
-        "schema": {}
+       "audio/ogg": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
        }
       },
       "description": "Successful Response"
@@ -8857,8 +9812,11 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
-        "schema": {}
+       "audio/ogg": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
        }
       },
       "description": "Successful Response"
@@ -10348,7 +11306,7 @@
   },
   "/convert": {
    "post": {
-    "description": "Convert a spoken clip into an existing voice profile's voice.\n\nMultipart form: ``audio`` (the source clip), ``profile_id`` (an existing\nvoice profile), optional ``match_duration`` (default on \u2014 atempo the take\ntoward the source clip's length, clamped to 0.5\u20132.0\u00d7), optional\n``keep_delivery`` (default off \u2014 convert the recording itself so the\nspeaker's timing, rhythm and intonation are kept, #3421; no transcript).\n\nReturns JSON ``{audio_url, text, duration_s, id}`` \u2014 the take is saved to\nOUTPUTS_DIR and served from the ``/audio`` mount like every other take.",
+    "description": "Convert a spoken clip into an existing voice profile's voice.\n\nMultipart form: ``audio`` (the source clip), ``profile_id`` (an existing\nvoice profile), optional ``match_duration`` (default on \u2014 atempo the take\ntoward the source clip's length, clamped to 0.5\u20132.0\u00d7), optional\n``keep_delivery`` (default off \u2014 convert the recording itself so the\nspeaker's timing, rhythm and intonation are kept, #3421; no transcript).\nAn MP4/MOV/M4V/MKV upload (#3750) always runs that path on the video's\nsoundtrack and returns ``video_url`` (picture stream-copied, background\nkept when Demucs is installed) plus ``notes``/``message`` for any fallback\ntaken; other video containers get a 415.\n\nReturns JSON ``{audio_url, text, duration_s, id}`` \u2014 the take is saved to\nOUTPUTS_DIR and served from the ``/audio`` mount like every other take.",
     "operationId": "convert_speech_convert_post",
     "requestBody": {
      "content": {
@@ -12692,6 +13650,56 @@
     "summary": "Dub Translate"
    }
   },
+  "/dub/txt/{job_id}": {
+   "get": {
+    "operationId": "dub_export_txt_dub_txt__job_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "job_id",
+      "required": true,
+      "schema": {
+       "title": "Job Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Track language code; uses the same stored transcript as SRT, without cue numbers or timestamps.",
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "description": "Track language code; uses the same stored transcript as SRT, without cue numbers or timestamps.",
+       "title": "Lang",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Dub Export Txt"
+   }
+  },
   "/dub/upload": {
    "post": {
     "description": "Accept a media upload, write to disk, queue background prep task.\n\n`input_type` is \"video\" (default) or \"audio\". Audio-only jobs (#119) skip\nscene detection, thumbnailing, and the final video mux \u2014 the transcribe \u2192\ntranslate \u2192 TTS core is identical.\n\nReturns 202 with {job_id, task_id, filename}. Client should open SSE on\n/tasks/stream/{task_id} to monitor extract/demucs stages and wait for the\n'ready' event before starting transcription.",
@@ -13291,7 +14299,7 @@
   },
   "/engines/sidecar/{engine_id}/install/status": {
    "get": {
-    "description": "Step-by-step status of the sidecar install job (poll while running).\n\nShape: ``{engine_id, installed, managed, install_dir, job}`` where job is\nnull before the first run, else ``{state, steps[], log[], error,\nremediation, weights_progress, started_at, finished_at}``.",
+    "description": "Step-by-step status of the sidecar install job (poll while running).\n\nShape: ``{engine_id, installed, repair_available, managed, install_dir, job}`` where job is\nnull before the first run, else ``{state, steps[], log[], error,\nremediation, weights_progress, started_at, finished_at}``.",
     "operationId": "sidecar_install_status_engines_sidecar__engine_id__install_status_get",
     "parameters": [
      {
@@ -14883,6 +15891,7 @@
   },
   "/health": {
    "get": {
+    "description": "Liveness: 503 with the startup step until ready, then the cached label.",
     "operationId": "health_health_get",
     "responses": {
      "200": {
@@ -15123,7 +16132,7 @@
   },
   "/jobs/{job_id}/events": {
    "get": {
-    "description": "Persisted SSE tail. Strict ascending seq so the client can stitch\nit onto a live feed (which starts above the last returned seq).",
+    "description": "A bounded ascending SSE page and true retained-tail watermark.\n\nJob, page and watermark share one read snapshot. The watermark is not\nlimited by the page, so it can fence older history before a live feed.",
     "operationId": "list_job_events_jobs__job_id__events_get",
     "parameters": [
      {
@@ -15160,7 +16169,9 @@
      "200": {
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/PersistedJobEvents"
+        }
        }
       },
       "description": "Successful Response"
@@ -17684,7 +18695,26 @@
   },
   "/pronunciation": {
    "get": {
+    "description": "The language dictionary, or one voice's own entries with ``profile_id``.",
     "operationId": "list_entries_pronunciation_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "profile_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Profile Id"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -17693,6 +18723,16 @@
        }
       },
       "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
      }
     },
     "summary": "List Entries"
@@ -17734,8 +18774,26 @@
   },
   "/pronunciation/export": {
    "get": {
-    "description": "Every entry as a JSON-serializable list (round-trips ``/import``).",
+    "description": "The language dictionary (or one voice's, with ``profile_id``) as a\nJSON-serializable list (round-trips ``/import`` with the same scope).",
     "operationId": "export_entries_pronunciation_export_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "profile_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Profile Id"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -17744,6 +18802,16 @@
        }
       },
       "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
      }
     },
     "summary": "Export Entries"
