@@ -945,7 +945,8 @@
     "retry": "Försök igen",
     "confirm": "Bekräfta",
     "details": "Detaljer",
-    "unknown": "okänd"
+    "unknown": "okänd",
+    "link_blocked": "Länken kan inte öppnas. Endast webb- och e-postlänkar är tillåtna."
   },
   "dubWorkspace": {
     "transcriptIssues": "Problem i transkriptionen",
@@ -1623,7 +1624,8 @@
     "open": "Öppna ”{{name}}” och ersätta det aktuella utkastet? Spara ditt arbete först.",
     "save_copy": "Spara en kopia",
     "new": "Nytt projekt",
-    "new_confirm": "Starta ett nytt, tomt projekt? Sparade projekt förblir oförändrade; osparade ändringar i det aktuella utkastet går förlorade."
+    "new_confirm": "Starta ett nytt, tomt projekt? Sparade projekt förblir oförändrade; osparade ändringar i det aktuella utkastet går förlorade.",
+    "delete_hint": "Bara det sparade projektet tas bort från listan. Mediefiler och röster behålls."
   },
   "sidebar": {
     "save_project": "Spara Dub Project",
@@ -2250,6 +2252,10 @@
     "dubbing_cta": "Kör detta på din egen video →",
     "dubbing_loading": "Laddar dubbningsdemo...",
     "dubbing_dismiss": "Avvisa dubbningsdemon",
+    "dubbing_download": "Ladda ner demovideor (~10 MB)",
+    "dubbing_downloading": "Laddar ner…",
+    "dubbing_download_failed": "Nedladdningen misslyckades. Kontrollera anslutningen.",
+    "dubbing_retry": "Försök igen",
     "original_tag": "original",
     "dubbed_tag": "dubbat",
     "script_conversational": "Konversation",
@@ -2937,7 +2943,8 @@
     "missingSpeech": "Tal saknas eller kan inte läsas. Generera det berörda segmentet på nytt före export.",
     "timingOverflow": "Talet överskrider sin tidslucka. Korta översättningen eller välj strikt tidslucka eller sträck ut videon.",
     "sourceChanged": "Undertexterna ändrades medan dubbningen skapades. Det tidigare spåret behölls; generera igen för att använda de nya undertexterna.",
-    "backgroundUnavailable": "Originalljudet kunde inte bevaras. Kontrollera bakgrundssepareringen och dialogens tider och försök igen, eller välj att endast exportera tal."
+    "backgroundUnavailable": "Originalljudet kunde inte bevaras. Kontrollera bakgrundssepareringen och dialogens tider och försök igen, eller välj att endast exportera tal.",
+    "untranslated": "Det här spåret har ingen översättning än: alla rader är fortfarande lika med källtexten. Översätt det eller välj källspråket och generera igen."
   },
   "dubStyle": {
     "label": "Instruktioner för översättningsstil",
@@ -3354,7 +3361,8 @@
     "denoise": "Ta bort brus från referensen",
     "polish": "Förfina genererat ljud",
     "basics": "1× är normal hastighet. Lämna längden tom för naturlig timing.",
-    "hint": "Behåll vanligtvis standardvärdena. Vägledning styr instruktionens påverkan; övriga reglage ändrar hur modellen bygger ljudet. Ändra ett i taget."
+    "hint": "Behåll vanligtvis standardvärdena. Vägledning styr instruktionens påverkan; övriga reglage ändrar hur modellen bygger ljudet. Ändra ett i taget.",
+    "pauses_hint": "Lägger till tystnad vid tomma rader. 0 behåller motorns eget tempo."
   },
   "languagePicker": {
     "dialectFollowsVoice": "{{model}} har en enda modell för {{language}}, så accenten följer referensrösten.",

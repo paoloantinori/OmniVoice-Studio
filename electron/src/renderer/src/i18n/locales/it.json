@@ -947,7 +947,8 @@
     "retry": "Riprova",
     "confirm": "Conferma",
     "details": "Dettagli",
-    "unknown": "sconosciuto"
+    "unknown": "sconosciuto",
+    "link_blocked": "Impossibile aprire questo link. Sono consentiti solo link web e e-mail."
   },
   "dubWorkspace": {
     "transcriptIssues": "Problemi della trascrizione",
@@ -1625,7 +1626,8 @@
     "open": "Aprire “{{name}}” e sostituire la bozza attuale? Salva prima il tuo lavoro.",
     "save_copy": "Salva una copia",
     "new": "Nuovo progetto",
-    "new_confirm": "Iniziare un nuovo progetto vuoto? I progetti salvati restano invariati; le modifiche non salvate alla bozza attuale andranno perse."
+    "new_confirm": "Iniziare un nuovo progetto vuoto? I progetti salvati restano invariati; le modifiche non salvate alla bozza attuale andranno perse.",
+    "delete_hint": "Viene rimosso solo il progetto salvato dalla lista. I file multimediali e le voci vengono conservati."
   },
   "sidebar": {
     "save_project": "Salva progetto doppiato",
@@ -2252,6 +2254,10 @@
     "dubbing_cta": "Eseguilo sul tuo video →",
     "dubbing_loading": "Caricamento demo del doppiaggio…",
     "dubbing_dismiss": "Ignora la demo del doppiaggio",
+    "dubbing_download": "Scarica i video demo (~10 MB)",
+    "dubbing_downloading": "Download in corso…",
+    "dubbing_download_failed": "Download non riuscito. Controlla la connessione.",
+    "dubbing_retry": "Riprova",
     "original_tag": "originale",
     "dubbed_tag": "doppiato",
     "script_conversational": "Conversazionale",
@@ -2939,7 +2945,8 @@
     "missingSpeech": "Il parlato manca o non è leggibile. Rigenera il segmento interessato prima di esportare.",
     "timingOverflow": "Il parlato supera il tempo disponibile. Accorcia la traduzione oppure scegli uno slot rigoroso o estendi il video.",
     "sourceChanged": "I sottotitoli sono cambiati durante la generazione di questo doppiaggio. La traccia precedente è stata mantenuta; genera di nuovo per usare i nuovi sottotitoli.",
-    "backgroundUnavailable": "Impossibile preservare il suono originale. Controlla la separazione del sottofondo e i tempi del dialogo, poi riprova, oppure esporta esplicitamente solo la voce."
+    "backgroundUnavailable": "Impossibile preservare il suono originale. Controlla la separazione del sottofondo e i tempi del dialogo, poi riprova, oppure esporta esplicitamente solo la voce.",
+    "untranslated": "Questa traccia non ha ancora una traduzione: tutte le righe sono ancora uguali al testo originale. Traducila o scegli la lingua di origine, poi genera di nuovo."
   },
   "dubStyle": {
     "label": "Istruzioni sullo stile di traduzione",
@@ -3356,7 +3363,8 @@
     "denoise": "Rimuovi rumore dal riferimento",
     "polish": "Rifinisci l’audio generato",
     "basics": "1× è la velocità normale. Lascia vuota la durata per un ritmo naturale.",
-    "hint": "Di solito vanno bene i valori predefiniti. La guida regola l’influenza del prompt; gli altri controlli cambiano come il modello costruisce il suono. Modificane uno alla volta."
+    "hint": "Di solito vanno bene i valori predefiniti. La guida regola l’influenza del prompt; gli altri controlli cambiano come il modello costruisce il suono. Modificane uno alla volta.",
+    "pauses_hint": "Aggiunge silenzio alle righe vuote. 0 mantiene il ritmo proprio del motore."
   },
   "languagePicker": {
     "dialectFollowsVoice": "{{model}} ha un solo modello ({{language}}), quindi l’accento segue la voce di riferimento.",
