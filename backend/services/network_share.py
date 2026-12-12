@@ -402,10 +402,20 @@ async def _enable(app) -> ShareState:
     server = uvicorn.Server(config)
     server.install_signal_handlers = lambda: None  # never hijack signals in-process
     _runtime.task = asyncio.create_task(_serve_share(server))
-    for _ in range(100):  # ~5s for the socket to bind
-        if getattr(server, "started", False) or _runtime.task.done():
-            break
-        await asyncio.sleep(0.05)
+    try:
+        for _ in range(100):  # ~5s for the socket to bind
+            if getattr(server, "started", False) or _runtime.task.done():
+                break
+            await asyncio.sleep(0.05)
+    except asyncio.CancelledError:
+        # Cancelled (shutdown, or a startup task torn down) before the listener
+        # and its PIN were published: stop it, so 0.0.0.0 is never left serving
+        # with no PIN and no handle for disable() to stop.
+        server.should_exit = True
+        _runtime.task.cancel()
+        _runtime.server = _runtime.task = None
+        _runtime.state = ShareState()
+        raise
     if not getattr(server, "started", False):
         # Bind failed (e.g. the port was taken in the race after the
         # free-port probe). Tear down and stay Local — never report enabled
@@ -450,6 +460,35 @@ async def _enable(app) -> ShareState:
 async def disable(app) -> ShareState:
     async with _runtime.lifecycle_lock:
         return await _disable(app)
+
+
+async def rotate_pin(app) -> ShareState:
+    """Issue a new PIN on the running listener.
+
+    Disabling and re-enabling sharing is the only way to change a PIN today,
+    and it closes the socket, drops every guest and can move the port. Rotation
+    keeps the listener (and its port) and invalidates the old PIN, so guests
+    holding the previous value -- or its ``ov_pin`` cookie -- are bounced to the
+    PIN form on their next request.
+    """
+    async with _runtime.lifecycle_lock:
+        state = _runtime.state
+        if not state.enabled or not state.pin:
+            raise RuntimeError("Network sharing is not enabled")
+        # A redraw of the current PIN would leave the leaked value (and its
+        # ov_pin cookies) valid while reporting a successful rotation.
+        pin = _gen_pin()
+        while pin == state.pin:
+            pin = _gen_pin()
+        rotated = ShareState(True, state.share_port, pin, list(state.lan_addresses))
+        _runtime.state = rotated
+        app.state.network_share = rotated
+        # Forget lockouts and the passed set now rather than on the next PIN
+        # comparison, so a guest locked out under the old PIN starts clean.
+        from services.pin_guard import pin_guard
+
+        pin_guard.reset()
+        return rotated
 
 
 async def _disable(app) -> ShareState:

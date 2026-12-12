@@ -150,6 +150,22 @@ except ImportError:
 if sys.platform == "win32":
     os.environ.setdefault("HF_DEACTIVATE_ASYNC_LOAD", "1")
 
+# The other half of that crash class is the read itself: transformers
+# memory-maps CPU checkpoint reads, and the first read through that mapping can
+# fault on Windows (#4142). Serve them with safetensors' pread backend instead.
+# After .env so OMNIVOICE_SAFETENSORS_PREAD=0 is honoured; before transformers
+# binds safe_open. No-op off Windows.
+from omnivoice.utils.safetensors_windows import install as _install_safetensors_pread  # noqa: E402
+
+_install_safetensors_pread()
+
+# Model loads use huggingface_hub's default endpoint, fixed from HF_ENDPOINT at
+# import. With nothing chosen explicitly, make the remembered automatic pick
+# (e.g. the mirror where huggingface.co is blocked, #4503) that default too.
+from services.endpoint_race import apply_process_default as _apply_auto_hf_endpoint  # noqa: E402
+
+_apply_auto_hf_endpoint()
+
 # A mirror in HF_ENDPOINT must never receive the Hugging Face token, here or in
 # engine processes that inherit this environment.
 from services.hf_auth import apply_process_token_policy as _apply_hf_token_policy  # noqa: E402
@@ -313,7 +329,9 @@ class _JsonFormatter(logging.Formatter):
             "msg": record.getMessage(),
         }
         if record.exc_info:
-            payload["exc"] = self.formatException(record.exc_info)
+            # The redaction filter leaves a scrubbed `exc_text`; reuse it so the
+            # raw exception message is never formatted again.
+            payload["exc"] = record.exc_text or self.formatException(record.exc_info)
         return _json.dumps(payload, ensure_ascii=False)
 
 
@@ -333,6 +351,10 @@ from core.logging_filter import (  # noqa: E402
     install_asyncio_transport_filter,
     install_redaction_filter,
 )
+# Request URLs reach the crash log and the runtime log, and the query string can
+# carry a credential (`?api_key=`, `?pin=`, `?ws_ticket=`). One scrubber owns that
+# policy for every text that leaves the process (see `core/scrub.py`).
+from core.scrub import scrub_text  # noqa: E402
 
 install_redaction_filter()
 install_access_log_filter()
@@ -377,6 +399,7 @@ if not os.environ.get("OMNIVOICE_DISABLE_FILE_LOG"):
 logger = logging.getLogger("omnivoice.api")
 
 import asyncio
+import functools
 import time
 import threading
 from contextlib import asynccontextmanager
@@ -786,6 +809,7 @@ def _phase_a_build_inner() -> None:
 
     _startup_progress.begin_step("api_routes")
     from api.routers import (
+        api_activity,
         system,
         profiles,
         profile_images,
@@ -814,6 +838,7 @@ def _phase_a_build_inner() -> None:
         speech_platform,
         dictation,
         openai_compat,
+        elevenlabs_compat,  # ElevenLabs-compatible API under /elevenlabs
         tts_stream,
         marketplace,
         personas,
@@ -832,11 +857,12 @@ def _phase_a_build_inner() -> None:
     from api.routers import calls as _calls_router  # noqa: E402
     from api.routers import cloud_sync as _cloud_sync_router  # noqa: E402
     _router_modules.extend([
+        api_activity,
         system, profiles, profile_images, exports, generation, voice_convert, sfx, dub_core, dub_generate,
         dub_export, dub_translate, projects, glossary, engines, tools,
         stories, setup, gallery, demo_assets_router, archetypes, describe_voice, community,
         batch, watermark, events, capture, capture_ws, speech_platform, dictation,
-        openai_compat, tts_stream, marketplace, personas, sonitranslate,
+        openai_compat, elevenlabs_compat, tts_stream, marketplace, personas, sonitranslate,
         audiobook, longform_jobs, pronunciation, settings_router,
         media_tools_router, auth_router, _mcp_bindings_router,
         _telephony_twilio_router, _calls_router, _cloud_sync_router,
@@ -970,6 +996,46 @@ def _disarm_startup_watchdog() -> None:
         pass  # diagnostics-only: a failed disarm must never affect startup
 
 
+async def _auto_enable_sharing(app: FastAPI) -> None:
+    """Best-effort auto-enable LAN sharing / Tailscale serve from prefs.json."""
+    from services import tailscale as _tailscale
+
+    # Taken before any await: a Stop pressed from here on keeps Tailscale off.
+    tailscale_stops = _tailscale.stop_count()
+    try:
+        from core.prefs import _load as _load_all_prefs
+        prefs = _load_all_prefs()
+    except Exception:
+        logger.exception("Auto-enable sharing: failed to load prefs.json.")
+        return
+
+    if prefs.get("auto_enable_lan_share") is True:
+        try:
+            st = await network_share.enable(app)
+            logger.info(
+                "Auto-enabled LAN sharing on port %s (%s).",
+                st.share_port,
+                ", ".join(st.lan_addresses) or "no LAN addresses",
+            )
+        except Exception:
+            logger.exception("Auto-enable LAN sharing failed (non-fatal).")
+
+    if prefs.get("auto_enable_tailscale_serve") is True:
+        try:
+            result = await asyncio.to_thread(
+                functools.partial(_tailscale.serve_enable, unless_stopped_after=tailscale_stops)
+            )
+            if result.get("ok"):
+                logger.info("Auto-enabled Tailscale serve: %s", result.get("url"))
+            else:
+                logger.warning(
+                    "Auto-enable Tailscale serve skipped/failed: %s",
+                    result.get("error", "unknown error"),
+                )
+        except Exception:
+            logger.exception("Auto-enable Tailscale serve failed (non-fatal).")
+
+
 async def _deferred_startup(app: FastAPI) -> None:
     """Run the heavy phases behind the already-bound socket. A failure here
     has import-crash semantics: full traceback to stderr (→ backend_err.log,
@@ -995,6 +1061,7 @@ async def _deferred_startup(app: FastAPI) -> None:
         _disarm_startup_watchdog()
         _startup_progress.mark_ready()
         logger.info("Deferred startup complete — all routes live.")
+        await _auto_enable_sharing(app)
     except asyncio.CancelledError:
         raise
     except BaseException as exc:  # noqa: BLE001 — must convert to process death
@@ -1160,6 +1227,13 @@ async def _phase_b(app: FastAPI) -> None:
         await _await_profile_reconcile(app)
     app.state.idle_task = asyncio.create_task(idle_worker())
     app.state.worker_task = asyncio.create_task(task_manager.worker())
+    # Batches a quit, crash or update restart cut short continue where they were.
+    try:
+        from api.routers import batch as batch_router
+
+        await batch_router.restore_interrupted_jobs()
+    except Exception:
+        logger.exception("Restoring the batch queue failed (non-fatal).")
     # Warm the TTS model in the background so first /generate is instant.
     _start_tts_preload(app)
     # Dictation v2: capture ASR warms in the background BY DEFAULT (~30s
@@ -1441,6 +1515,8 @@ async def _application_lifespan(app: FastAPI):
         if _watchdog_armed:
             _disarm_startup_watchdog()
         _startup_progress.mark_ready()
+        # Eager boots honour the saved startup sharing choices too.
+        await _auto_enable_sharing(app)
     else:
         # Server runs: the socket binds the moment this yields — /health and
         # /startup/progress answer while the heavy phases run behind the
@@ -1809,7 +1885,11 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
 
 
+from core.api_activity import track_error_response
+
+
 @app.exception_handler(Exception)
+@track_error_response
 async def global_exception_handler(request: Request, exc: Exception):
     # Client disconnected mid-stream (browser canceled a <video>/range fetch).
     # The response is already partially sent — trying to wrap it in a 500 just
@@ -1819,7 +1899,7 @@ async def global_exception_handler(request: Request, exc: Exception):
         "LocalProtocolError",
         "ClientDisconnect",
     ) or "Content-Length" in str(exc):
-        logger.info("Client disconnect during %s (%s)", request.url, exc_name)
+        logger.info("Client disconnect during %s (%s)", scrub_text(str(request.url)), exc_name)
         return Response(status_code=499)
     # The backend is on its way out and a request asked for a model load
     # (#1276). #1174 already made this benign for the *background preload*,
@@ -1862,15 +1942,23 @@ async def global_exception_handler(request: Request, exc: Exception):
             },
             headers={"Retry-After": "5", **_cors_headers_for(request)},
         )
+    # The formatted traceback embeds the exception message, and that message can
+    # carry the same credential the URL can — `raise RuntimeError(str(request.url))`
+    # is the obvious shape, and a provider that echoes a key back is another. Scrub
+    # the text once and write only that. `logger.exception` is deliberately not used
+    # below: its `exc_info` re-attaches the raw exception, which would undo the scrub.
+    scrubbed_trace = scrub_text(traceback.format_exc())
     try:
         # Serialize writes so concurrent unhandled exceptions don't interleave frames.
         with _crash_log_lock, open(CRASH_LOG_PATH, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(f"\n--- {time.strftime('%Y-%m-%dT%H:%M:%S')} ---\n")
-            f.write(f"Request: {request.url}\n")
-            f.write(traceback.format_exc())
+            f.write(f"Request: {scrub_text(str(request.url))}\n")
+            f.write(scrubbed_trace)
     except Exception:
         logger.exception("Failed to write crash log")
-    logger.exception("Unhandled exception for %s", request.url)
+    logger.error(
+        "Unhandled exception for %s\n%s", scrub_text(str(request.url)), scrubbed_trace
+    )
     # Structured journal entry (dedup + error_class) — feeds /system/errors/
     # recent, the diagnostic bundle, and the bug-report pipeline. record()
     # never raises; a journal failure must not shadow the real error.
@@ -2053,11 +2141,27 @@ class NetworkAccessMiddleware:
         pin_guard.passed(client, pin)
         # Valid PIN. Set the cookie by wrapping send to inject Set-Cookie on the
         # http.response.start message — without ever materialising the body.
-        if request.cookies.get("ov_pin") != pin:
+        from core.csrf import effective_scheme
+
+        # The PIN is a credential: keep it out of reach of scripts in the share
+        # origin (HttpOnly), out of cross-site sends (Strict), and off a
+        # plaintext hop when a TLS-terminating proxy fronts us (Secure). A plain
+        # http hop cannot carry Secure — the browser would drop the cookie — so
+        # it is conditional, exactly like ov_session.
+        secure = effective_scheme(request) == "https"
+        # A session that started over http still holds a matching cookie when
+        # the same host is later reached over TLS, and a matching value must not
+        # skip the reissue: without it that cookie never gains Secure and stays
+        # sendable over plain http.
+        if request.cookies.get("ov_pin") != pin or secure:
+            flags = "; Path=/; HttpOnly; SameSite=Strict"
+            if secure:
+                flags += "; Secure"
+
             async def send_with_cookie(message):
                 if message["type"] == "http.response.start":
                     headers = MutableHeaders(scope=message)
-                    headers.append("set-cookie", f"ov_pin={pin}; Path=/; SameSite=Lax")
+                    headers.append("set-cookie", f"ov_pin={pin}{flags}")
                 await send(message)
 
             return await self.app(scope, receive, send_with_cookie)
@@ -2259,6 +2363,10 @@ class _SelectiveGZipMiddleware:
 # the two probe paths until the deferred startup completes (and is a no-op
 # forever after).
 app.add_middleware(_SelectiveGZipMiddleware, minimum_size=1024, compresslevel=5)
+# Refuses an oversized audio upload while it arrives, before multipart parsing
+# spools it to the temporary volume (the handlers' own caps act only after).
+from core.upload_limit import UploadSizeLimitMiddleware
+app.add_middleware(UploadSizeLimitMiddleware)
 from core.activity import ActivityMiddleware
 # Innermost: only requests that passed every gate count as use of the backend.
 app.add_middleware(ActivityMiddleware)
@@ -2309,6 +2417,10 @@ app.add_middleware(BackendMarkerMiddleware)
 # No responses or network work: snapshot before any request middleware awaits.
 # The private ASGI scope value also outlives this middleware's exception unwind.
 app.add_middleware(DiagnosticRequestAuthorityMiddleware)
+from core.api_activity import ApiActivityMiddleware
+
+# Include rejected requests and the entire response stream; never read bodies.
+app.add_middleware(ApiActivityMiddleware)
 
 # Register canonical audio MIME types before any StaticFiles mount.
 # Python's `mimetypes.guess_type()` returns `audio/x-wav` for `.wav` and

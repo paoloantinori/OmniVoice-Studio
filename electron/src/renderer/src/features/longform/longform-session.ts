@@ -22,16 +22,23 @@ import { tr } from '@/lib/i18n-text';
 import { consumeLongformStream } from '@shared/utils/longformStream';
 import { storyToSpans } from '@shared/utils/storyToSpans';
 import { beginAppActivity } from '@/lib/app-activity';
-import { publishLongformActivity } from '@/lib/longform-activity';
+import { publishLongformActivity, publishLongformFailure } from '@/lib/longform-activity';
 import { publicFailureFromEvent, type PublicFailure } from '@/lib/api/failure';
 import { parseProgressEvent, type RenderProgressSnapshot } from './render-eta';
+import { storyTimingKey, timingContext } from './story-timeline-model';
 export type Mode = 'stories' | 'audiobook';
 export interface Character {
   id: string;
   name: string;
   profileId: string | null;
+  /** How the voice sounds, in a few words, when the character was found in the text. */
+  about?: string;
+  gender?: 'female' | 'male';
+  age?: 'child' | 'teen' | 'young' | 'adult' | 'elderly';
 }
 export interface Line {
+  /** Flagged for review (M), as editing suites mark clips; not sent to the render. */
+  marked?: boolean;
   character?: string;
   speed?: number | null;
   id: string;
@@ -66,7 +73,7 @@ export interface Draft extends BookOptions {
   outputCachedChapters: number;
   outputFailedChapters: number;
 }
-interface Session {
+export interface Session {
   drafts: Record<Mode, Draft>;
   active: Mode | null;
   stage: string;
@@ -74,6 +81,7 @@ interface Session {
   total: number;
   failed: number;
   error: string | null;
+  failedRender?: { mode: Mode; draft: Draft; resumeId?: string; connection: number };
   failure: PublicFailure | null;
   storageError: boolean;
   chapters: AudiobookRenderChapter[];
@@ -298,6 +306,17 @@ const optionalFiniteNumber = (value: unknown): number | undefined => {
 /** Mirror the live render into the app-wide activity store (notifications, other page). */
 function publishActivity() {
   const s = longformSession.state;
+  publishLongformFailure(
+    s.failedRender && s.error && !s.active
+      ? {
+          mode: s.failedRender.mode,
+          title: s.failedRender.draft.title,
+          error: s.error,
+          retry: canRetryLongform(s) ? retryLongform : undefined,
+          dismiss: dismissLongformError,
+        }
+      : null,
+  );
   publishLongformActivity(
     s.active
       ? {
@@ -325,9 +344,13 @@ export function editLongform(mode: Mode, value: Partial<Draft>) {
   updateDraft(mode, value);
   if ('output' in value) projectResult(mode);
 }
+const replacements: Record<Mode, number> = { stories: 0, audiobook: 0 };
+/** Counts New/Open/dub replacements, so per-story state (undo history) can start over. */
+export const longformReplacements = (mode: Mode) => replacements[mode];
 /** New/Open/dub replacement must never inherit a previous draft's backend slots. */
 export function replaceLongformDraft(mode: Mode, value: Draft): boolean {
   if (longformSession.state.active || persistenceClosed) return false;
+  replacements[mode]++;
   invalidateResults(mode);
   retainResult(mode, value);
   updateDraft(mode, { ...value, ...emptyResult() });
@@ -739,6 +762,7 @@ export async function renderLongform(mode: Mode, resumeId?: string) {
     connectionRevision === connection &&
     !current.signal.aborted;
   const finishActivity = beginAppActivity('longform');
+  const draft = longformSession.state.drafts[mode];
   patch({
     active: mode,
     stage: 'starting',
@@ -746,6 +770,7 @@ export async function renderLongform(mode: Mode, resumeId?: string) {
     total: 0,
     failed: 0,
     error: null,
+    failedRender: undefined,
     failure: null,
     chapters: [],
     stopped: false,
@@ -757,7 +782,6 @@ export async function renderLongform(mode: Mode, resumeId?: string) {
   let jobId = '';
   let outputChapters: AudiobookRenderChapter[] = [];
   try {
-    const draft = longformSession.state.drafts[mode];
     if (
       !resumeId &&
       !cachedTtsLanguagesSupported(queryClient, mode === 'stories' ? 'longform' : 'audiobook', [
@@ -863,7 +887,13 @@ export async function renderLongform(mode: Mode, resumeId?: string) {
         const result: CompletedResult = {
           output: event.output,
           outputOwner: owner,
-          outputScript: mode === 'audiobook' && !resumeId ? draft.script : '',
+          // Stories keep the timing key of the lines it was rendered from, so the
+          // timeline knows when edits have moved the script away from the audio.
+          outputScript: resumeId
+            ? ''
+            : mode === 'audiobook'
+              ? draft.script
+              : storyTimingKey(draft.lines, draft.globalSpeed, timingContext(draft)),
           outputChapters: outputChapters.map((chapter) => ({ ...chapter })),
           outputCachedChapters: Number(event.cached_chapters) || 0,
           outputFailedChapters: failed,
@@ -896,7 +926,12 @@ export async function renderLongform(mode: Mode, resumeId?: string) {
       for (const event of finished) onEvent(event);
     }
   } catch (error) {
-    if (mayPresent()) patch({ error: error instanceof Error ? error.message : String(error) });
+    if (mayPresent()) {
+      patch({
+        error: error instanceof Error ? error.message : String(error),
+        failedRender: { mode, draft, resumeId: jobId || resumeId, connection },
+      });
+    }
   } finally {
     finishActivity();
     if (controller === current) {
@@ -907,7 +942,24 @@ export async function renderLongform(mode: Mode, resumeId?: string) {
 }
 
 export function dismissLongformError(): void {
-  patch({ error: null, failure: null });
+  patch({ error: null, failure: null, failedRender: undefined });
+}
+
+function canRetryLongform(session: Session): boolean {
+  const failed = session.failedRender;
+  return Boolean(
+    !session.active &&
+    failed &&
+    failed.draft === session.drafts[failed.mode] &&
+    failed.connection === connectionRevision,
+  );
+}
+
+async function retryLongform() {
+  const session = longformSession.state;
+  if (!canRetryLongform(session) || !session.failedRender) return;
+  const { mode, resumeId } = session.failedRender;
+  await renderLongform(mode, resumeId);
 }
 
 export function chapterPreviewBody(draft: Draft, chapter_index: number) {

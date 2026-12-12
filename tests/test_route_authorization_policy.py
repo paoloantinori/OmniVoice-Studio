@@ -39,6 +39,13 @@ _DUMP = _REPO / "scripts" / "dump_route_auth.py"
 # entry that states its inline or application-middleware authorization decision.
 _MUTATING_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 
+# Floors for the census below. They sit just under the live surface (433 routes,
+# 243 mutating at the time of writing) so that one missing router fails the
+# guard; `test_the_census_floors_never_drift_far_below_the_surface` keeps them
+# from rotting as the API grows.
+_ROUTE_FLOOR = 410
+_MUTATING_FLOOR = 230
+
 # Every mutating route that carries no authorization dependency AT THIS COMMIT,
 # with the decision written out. Reasons are grouped by the decision they record:
 # "by design" (the route must stay reachable pre-credential, or is a stateless
@@ -72,6 +79,10 @@ ALLOWLIST: dict[str, str] = {
     "WS /ws/tts": (
         "Streams audio; inline require_ws_access checks Origin and the local, trusted-network "
         "or remote-admin principal before accept. The HTTP-only PIN does not authorize a socket."
+    ),
+    "WS /elevenlabs/v1/text-to-speech/{voice_id}/stream-input": (
+        "ElevenLabs input streaming, the same audio as /ws/tts; inline require_ws_access checks "
+        "Origin and the local, trusted-network or remote-admin principal before accept."
     ),
     "WS /ws/events": (
         "Read-only event feed; inline require_ws_access checks Origin and the local, trusted-network "
@@ -112,22 +123,6 @@ ALLOWLIST: dict[str, str] = {
     "POST /dub/cleanup-segments/{job_id}": (
         "KNOWN GAP: merges and rewrites stored job segments; editing stored content is "
         "documented admin-only but this route has no dependency yet."
-    ),
-    "POST /dub/sync-transcript/{job_id}": (
-        "KNOWN GAP: rewrites a stored job's transcript and segments; editing stored content "
-        "is documented admin-only but this route has no dependency yet."
-    ),
-    "POST /dub/abort/{job_id}": (
-        "Dub consumption: aborts a running job by ID with no per-caller ownership check; "
-        "still missing the consumer reads/admin writes router guard."
-    ),
-    "POST /dub/prosody-mirror/{job_id}": (
-        "Dub consumption: runs the prosody-mirror pass over a job; open to consumers by design, "
-        "still missing the consumer reads/admin writes router guard."
-    ),
-    "POST /dub/qc/{job_id}": (
-        "Dub consumption: runs the quality-control pass over a job; open to consumers by design, "
-        "still missing the consumer reads/admin writes router guard."
     ),
     "POST /preview/upload": (
         "Dub consumption: accepts a short preview clip for the preview renderer; open to "
@@ -270,6 +265,10 @@ ALLOWLIST: dict[str, str] = {
 _DEPENDENCY_FREE_GETS: frozenset[str] = frozenset(
     {
         "GET /.well-known/voicestudio-speech",
+        # Reports the caller's own resolved tier and nothing else: no object is
+        # read, no capability is granted, and answering an anonymous caller is
+        # the point (it replaces probing a real route for a 403).
+        "GET /api/auth/whoami",
         "GET /archetypes",
         "GET /archetypes/{archetype_id}",
         "GET /archetypes/{archetype_id}/preview",
@@ -286,31 +285,11 @@ _DEPENDENCY_FREE_GETS: frozenset[str] = frozenset(
         "GET /community/sources",
         "GET /community/submit-url",
         "GET /docs",
-        "GET /dub/ass/{job_id}",
-        "GET /dub/ass/{job_id}/{filename}",
-        "GET /dub/audio/{job_id}",
-        "GET /dub/download/{job_id}",
-        "GET /dub/download/{job_id}/{filename}",
-        "GET /dub/download-audio/{job_id}",
-        "GET /dub/download-audio/{job_id}/{filename}",
-        "GET /dub/download-mp3/{job_id}",
-        "GET /dub/download-mp3/{job_id}/{filename}",
-        "GET /dub/export-segments/{job_id}",
-        "GET /dub/export-stems/{job_id}",
-        "GET /dub/history",
-        "GET /dub/media/{job_id}",
-        "GET /dub/onsets/{job_id}",
-        "GET /dub/preview/{job_id}/{segment_index}",
-        "GET /dub/preview-video/{job_id}",
-        "GET /dub/segments-text/{job_id}",
-        "GET /dub/srt/{job_id}",
-        "GET /dub/srt/{job_id}/{filename}",
-        "GET /dub/thumb/{job_id}",
-        "GET /dub/tracks/{job_id}",
-        "GET /dub/transcribe-stream/{job_id}",
-        "GET /dub/txt/{job_id}",
-        "GET /dub/vtt/{job_id}",
-        "GET /dub/vtt/{job_id}/{filename}",
+        # The dub and shared-job reads are NOT here: dub_export.py and
+        # dub_core.py carry `require_consumer` at router level, so a paired
+        # guest, a trusted-network client and the API key still read them while
+        # an anonymous remote peer does not. They expose dubbed audio, full
+        # transcripts and the job inventory.
         "GET /engines",
         "GET /engines/asr",
         "GET /engines/diarisation",
@@ -324,9 +303,8 @@ _DEPENDENCY_FREE_GETS: frozenset[str] = frozenset(
         "GET /generate/budget",
         "GET /health",
         "GET /history",
-        "GET /jobs",
-        "GET /jobs/{job_id}",
-        "GET /jobs/{job_id}/events",
+        "GET /history/{history_id}",
+        # /jobs lives in dub_export.py, whose router now carries require_consumer.
         "GET /longform/jobs",
         "GET /models",
         "GET /models/access/status",
@@ -525,22 +503,95 @@ def test_allowlist_reasons_are_one_line_justifications():
         )
 
 
+def test_dub_and_shared_job_reads_require_the_consumer_tier(live_auth_routes):
+    """The dub read family is content, not a pre-credential page.
+
+    Dubbed audio, full transcripts, segment text and the shared job inventory
+    were reachable by any caller that could reach the backend, because those
+    routes carried only `reject_cross_site_get` — a browser check that never
+    looks at the principal. Every sibling mutation in the same modules already
+    required the consumption tier. A peer that is neither loopback nor trusted,
+    presenting no credential, resolves to ANONYMOUS with no capabilities; the
+    PIN and API-key middlewares are inert when neither is configured, so a
+    backend published without a credential answered these reads.
+    """
+    routes = live_auth_routes["routes"]
+    reads = [
+        route
+        for route in routes
+        if "GET" in route["methods"]
+        and (route["path"] == "/jobs" or route["path"].startswith("/jobs/")
+             or route["path"].startswith("/dub/"))
+    ]
+    assert len(reads) >= 15, (
+        f"Only {len(reads)} dub/job GETs seen — the dump missed the routers, so "
+        "this guard would pass vacuously."
+    )
+    # require_consumer alone lets anonymous bare-server peers through, so it
+    # does not count: these reads need the strict credential variant.
+    capability_urls = {
+        # The unguessable per-render token in the path is the credential; it is
+        # only learnt from the job, which the strict tier guards.
+        "/dub/speech-preview/{job_id}/{render_id}/{token}",
+    }
+    undecided = sorted(
+        f"GET {route['path']}"
+        for route in reads
+        if "require_consumer_credential" not in route["auth_dependencies"]
+        and route["path"] not in capability_urls
+    )
+    assert not undecided, (
+        "These dub/job reads lack require_consumer_credential:\n  "
+        + "\n  ".join(undecided)
+        + "\nPut require_consumer_credential on the router (dub_export.py, "
+        "dub_core.py), or name a capability URL above with its reason."
+    )
+    live = {route["path"] for route in reads}
+    assert capability_urls <= live, f"Stale capability URLs: {capability_urls - live}"
+
+
 def test_route_counts_are_sane(live_auth_routes):
     """A floor so a broken router mount cannot pass silently.
 
     A router that fails to import disappears from the dump; without this, every
-    invariant above would hold vacuously over the routes that survived.
+    invariant above would hold vacuously over the routes that survived. The floor
+    therefore sits just under the real surface (410 of 433 routes, 230 of 243
+    mutating) rather than at a number the surface outgrew: a floor 250 routes
+    below reality would let the whole settings router vanish unnoticed. Removing
+    a route deliberately means lowering the floor in the same PR, which is the
+    point — the deletion has to be visible in review.
     """
     routes = live_auth_routes["routes"]
     mutating = [route for route in routes if _is_mutating(route)]
     assert live_auth_routes["count"] == len(routes)
-    assert len(routes) >= 180, (
+    assert len(routes) >= _ROUTE_FLOOR, (
         f"Only {len(routes)} routes registered — a router likely failed to mount. "
-        "Expected 300+."
+        f"Expected {_ROUTE_FLOOR}+."
     )
-    assert len(mutating) >= 150, (
+    assert len(mutating) >= _MUTATING_FLOOR, (
         f"Only {len(mutating)} mutating routes registered — the dump or a router "
-        "mount is broken. Expected 190+."
+        f"mount is broken. Expected {_MUTATING_FLOOR}+."
+    )
+
+
+def test_the_census_floors_never_drift_far_below_the_surface(live_auth_routes):
+    """The floors must be raised as the API grows, or they stop guarding anything.
+
+    This is the rot this file exists to prevent, applied to itself: the numbers
+    were 180/150 while the app served 433/243 routes, so the whole settings
+    router (58 routes) could fail to import and both assertions still passed.
+    Keeping each floor within 10% of the live count forces a bump whenever the
+    surface grows past it, and the failure message says which file to edit.
+    """
+    routes = live_auth_routes["routes"]
+    mutating = [route for route in routes if _is_mutating(route)]
+    assert 10 * _ROUTE_FLOOR >= 9 * len(routes), (
+        f"The route floor ({_ROUTE_FLOOR}) has drifted more than 10% below the "
+        f"live surface ({len(routes)} routes): raise _ROUTE_FLOOR."
+    )
+    assert 10 * _MUTATING_FLOOR >= 9 * len(mutating), (
+        f"The mutating floor ({_MUTATING_FLOOR}) has drifted more than 10% below "
+        f"the live surface ({len(mutating)} routes): raise _MUTATING_FLOOR."
     )
 
 

@@ -46,6 +46,7 @@ const bridge: VoiceStudioBridge = {
     start: (request) => ipcRenderer.invoke('repair:start', request),
     stop: () => ipcRenderer.invoke('repair:stop'),
     translate: (request) => ipcRenderer.invoke('repair:translate', request),
+    cast: (request) => ipcRenderer.invoke('repair:cast', request),
     stopTranslation: () => ipcRenderer.invoke('repair:stopTranslation'),
     onTranslationEvent: (callback) => subscribe('repair:translationEvent', callback),
     onEvent: (callback) => subscribe<RepairAgentEvent>('repair:event', callback),
@@ -88,6 +89,8 @@ const bridge: VoiceStudioBridge = {
     setCloseToTray: (enabled) =>
       ipcRenderer.invoke('app:set-close-to-tray', enabled) as Promise<boolean>,
     onFullScreen: (callback) => subscribe<boolean>('app:fullscreen', callback),
+    setQuitGuardLabels: (labels) =>
+      ipcRenderer.invoke('app:set-quit-guard-labels', labels) as Promise<void>,
     onPersistenceFlush: (callback) => {
       const listener = (_event: IpcRendererEvent, token: string) => {
         void (async () => {
@@ -124,17 +127,19 @@ const bridge: VoiceStudioBridge = {
     setRuntimeRegion: (region) => ipcRenderer.invoke('backend:setRuntimeRegion', region),
     chooseRuntimeLocation: (title) => ipcRenderer.invoke('backend:chooseRuntimeLocation', title),
     useDefaultRuntimeLocation: () => ipcRenderer.invoke('backend:useDefaultRuntimeLocation'),
-    getPythonRuntime: () => ipcRenderer.invoke('backend:getPythonRuntime') as Promise<{
-      selection: { pythonPath: string } | null;
-      overrideActive: boolean;
-    }>,
+    getPythonRuntime: () =>
+      ipcRenderer.invoke('backend:getPythonRuntime') as Promise<{
+        selection: { pythonPath: string } | null;
+        overrideActive: boolean;
+      }>,
     choosePythonRuntime: (title) => ipcRenderer.invoke('backend:choosePythonRuntime', title),
     confirmPythonRuntime: (token) => ipcRenderer.invoke('backend:confirmPythonRuntime', token),
     planPythonRepair: (pythonPath) => ipcRenderer.invoke('backend:planPythonRepair', pythonPath),
     installPythonRepair: (request) => ipcRenderer.invoke('backend:installPythonRepair', request),
     onPythonRepairProgress: (callback) => subscribe('backend:pythonRepairProgress', callback),
     useManagedPython: () => ipcRenderer.invoke('backend:useManagedPython'),
-    discoverPythonRuntimes: () => ipcRenderer.invoke('backend:discoverPythonRuntimes') as Promise<PythonDiscoveryResult>,
+    discoverPythonRuntimes: () =>
+      ipcRenderer.invoke('backend:discoverPythonRuntimes') as Promise<PythonDiscoveryResult>,
     useDiscoveredPythonRuntime: (pythonPath) =>
       ipcRenderer.invoke('backend:useDiscoveredPythonRuntime', pythonPath),
     restart: () => ipcRenderer.invoke('backend:restart') as Promise<void>,
@@ -175,6 +180,8 @@ const bridge: VoiceStudioBridge = {
     finish: (session) => ipcRenderer.invoke('capture:finish', session),
     cancel: (session) => ipcRenderer.invoke('capture:cancel', session),
     stop: () => ipcRenderer.invoke('capture:stop'),
+    expand: () => ipcRenderer.invoke('capture:expand'),
+    setCompact: (compact) => ipcRenderer.invoke('capture:setCompact', compact),
     labels: (labels) => ipcRenderer.invoke('capture:labels', labels),
     onEvent: (callback) => subscribe('capture:event', callback),
   },

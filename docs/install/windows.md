@@ -14,6 +14,15 @@ app (MSI installers) is no longer maintained; if you still run it, follow the
 Python, FFmpeg, and model weights are bootstrapped by the app itself on first
 launch; no toolchain is needed for the installer.
 
+## Microsoft Store
+
+VoiceStudio is on the [Microsoft Store](https://apps.microsoft.com/detail/9PDMFM4FG106)
+(Store ID `9PDMFM4FG106`; on Windows, open it directly with
+`ms-windows-store://pdp/?productid=9PDMFM4FG106`). Microsoft signs the Store
+package, and Store installations update through the Store. Stable releases reach
+the Store after Microsoft's certification, so they can arrive later than the
+GitHub installer; betas are GitHub-only.
+
 Windows installers are being moved to free SignPath Foundation code signing; the
 release notes' **Download** table says whether your download is signed.
 See the [code signing policy](../code-signing-policy.md). It signs the installer,
@@ -168,6 +177,11 @@ Whisper ASR run on the card. Engines that install their own PyTorch (CosyVoice,
 VoxCPM2, IndexTTS and similar) still run on the CPU. Two Windows driver quirks
 are handled for you:
 
+- Integrated Arc (Lunar Lake 130V/140V) is detected through the device
+  property `is_integrated_gpu`, which PyTorch documents from 2.13 (absent from
+  the 2.12 docs). Older `+xpu` builds do not expose it, so VoiceStudio keeps the
+  dedicated-GPU memory path there; upgrade PyTorch to get the unified-memory
+  handling.
 - The Arc driver cannot report free GPU memory. VoiceStudio estimates it as total
   memory minus what PyTorch has reserved, so model loads no longer fail with
   "doesn't support querying the available free memory".
@@ -181,7 +195,7 @@ verdict for every engine (uses the GPU, runs on the CPU and why, or CPU by
 design). Manually installed HIP sidecars are recognized in Windows virtual
 environments too. If HIP cannot enumerate a GPU, diagnostics point to AMD's
 supported GPU, driver and wheel combination; an SDK directory on PATH alone
-does not prove a working PyTorch runtime. **Settings → About → Run self-check** names the card instead of just
+does not prove a working PyTorch runtime. **Settings → Diagnostics → Run self-check** names the card instead of just
 saying "no GPU acceleration detected".
 
 ## Building from source
@@ -197,7 +211,9 @@ choose a shorter temporary directory before starting a source build.
 Prerequisites:
 
 - **Git for Windows** — `winget install --id Git.Git -e`.
-- **Bun** — `powershell -c "irm bun.sh/install.ps1 | iex"`.
+- **Bun** — `powershell -c "irm bun.sh/install.ps1 | iex"`. Bun installed with
+  `npm install -g bun` works too; the dev and renderer scripts find its real
+  executable behind the npm shim. Open a new terminal and check `bun --version`.
 - **uv** — `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` (it
   provides the managed Python 3.11 the backend uses).
 - **Node.js 22.12.0 or newer** (a current LTS release is recommended). Source
@@ -291,6 +307,7 @@ If the engine stops with a Windows exit code, the failure screen names it:
 - **`0xC0000005`, `0xC000001D`, `0xC0000374` and other native faults**: a library crashed below Python. The in-app report names the library from the Windows event log. When it is the graphics driver, update the driver or press **Restart on CPU** on the failure screen; switch back later in Settings → Performance & Device. See [`NATIVE_ACCESS_VIOLATION`](troubleshooting.md#native_access_violation).
 - **`0xC0000006`**: Windows could not read part of a file mapped into memory, usually a model file. A disk or paging-file read error is the most common cause: keep models on an internal drive and check it for errors. See [`NATIVE_IN_PAGE_ERROR`](troubleshooting.md#native_in_page_error).
 - **`4294967295` (`-1`)**: the engine exited with `-1`. With no traceback, the likely cause is something outside the app ending it, often security software, but the engine can also exit with `-1` itself.
+- **`Missing expected target directory for Python minor version link`** during runtime setup: uv could not validate its `cpython-3.11-…` junction ([uv#19622](https://github.com/astral-sh/uv/issues/19622)). Setup now removes the stale junction and, if uv still refuses, uses the installed interpreter by its full path. Press **Retry**. No administrator rights are needed.
 
 Migration configuration is kept ASCII so Alembic can read it under Windows locale code pages as well as UTF-8. This applies to source installs and direct Alembic commands.
 

@@ -57,7 +57,18 @@ import {
 } from './wheel-prefetch';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { cp, mkdir, readFile, readdir, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  rmdir,
+  stat,
+  statfs,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 
 // The web UI is not staged: the backend serves it straight from the app's
@@ -348,6 +359,30 @@ export type RuntimeRunner = (
 
 const PYTHON_DOWNLOAD_MIRROR =
   'https://gh-proxy.com/https://github.com/astral-sh/python-build-standalone/releases/download';
+/** The same GitHub proxy, as a prefix for any github.com release-asset URL. */
+export const GITHUB_RELEASE_PROXY = `${new URL(PYTHON_DOWNLOAD_MIRROR).origin}/`;
+
+/**
+ * Route the lock's GitHub release-asset artifacts (packages that exist only as
+ * GitHub release wheels, such as kittentts and en-core-web-sm) through
+ * `proxy` (#4502). Only the URL prefix changes; every sha256 stays pinned, and
+ * other hosts are untouched.
+ */
+export function mirrorGithubReleaseUrls(lock: string, proxy: string): string {
+  return lock.replace(
+    /(\burl = ")(https:\/\/github\.com\/[^/"]+\/[^/"]+\/releases\/download\/)/g,
+    (_match, prefix: string, url: string) => `${prefix}${proxy}${url}`,
+  );
+}
+
+/**
+ * The GitHub proxy for this setup's locked GitHub wheels: set exactly when the
+ * managed Python also downloads through it (a restricted region, or Auto after
+ * GitHub failed). A user-set `UV_PYTHON_INSTALL_MIRROR` keeps GitHub direct.
+ */
+export function githubReleaseProxy(env: NodeJS.ProcessEnv): string | null {
+  return env.UV_PYTHON_INSTALL_MIRROR === PYTHON_DOWNLOAD_MIRROR ? GITHUB_RELEASE_PROXY : null;
+}
 
 async function probeLatency(url: string, signal: AbortSignal): Promise<number | null> {
   const started = performance.now();
@@ -495,6 +530,22 @@ async function dependencyStamp(
   if (windowsRocmSelected(variant)) hash.update(await windowsRocmStamp(bundle));
   for (const file of ['pyproject.toml', 'uv.lock']) hash.update(await readFile(join(bundle, file)));
   return hash.digest('hex');
+}
+
+/**
+ * Whether the ready marker names a build this bundle accepts; null when that
+ * cannot be established (no marker, unreadable marker or bundle).
+ */
+export async function runtimeStampAccepted(
+  bundle: string,
+  project: string,
+): Promise<boolean | null> {
+  try {
+    const marker = await readFile(join(project, RUNTIME_READY_MARKER), 'utf8');
+    return (await acceptedStamps(bundle)).includes(marker);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -933,7 +984,7 @@ export function outdatedSystemLibraryError(
     return Object.assign(
       new Error(
         `${subject} because Windows could not initialise PyTorch's c10.dll (WinError 1114). The cause ` +
-          'is not established: this Windows system\'s Visual C++ runtime ' +
+          "is not established: this Windows system's Visual C++ runtime " +
           `${msvcp?.version ? `(${msvcp.version}) looks current` : 'version could not be read'}. Installing the latest ` +
           'Microsoft Visual C++ Redistributable (x64) and restarting Windows may help; so may updating the ' +
           'graphics driver or pressing Clean & Retry under More fixes. Send the in-app report if it persists.',
@@ -1179,14 +1230,24 @@ export async function syncLockedWithMirror(
   { log = () => {}, pypiHost = () => {}, allowOriginMirrorFallback = false }: MirrorReporter = {},
   /** Locked artifact URL to the `file://` copy already downloaded and verified (#3411). */
   localUrls: ReadonlyMap<string, string> = new Map(),
+  /** Proxy prefix for GitHub release-asset wheels where github.com is blocked (#4502). */
+  githubProxy: string | null = null,
 ): Promise<void> {
   const lockPath = join(project, 'uv.lock');
-  if (!mirror && !localUrls.size && !allowOriginMirrorFallback) {
+  if (!mirror && !localUrls.size && !allowOriginMirrorFallback && !githubProxy) {
     await sync();
     return;
   }
   const original = await readFile(lockPath, 'utf8');
-  const local = localizeLockUrls(original, localUrls);
+  // Every attempt below keeps the GitHub proxy: retrying PyPI's origin does
+  // not make github.com reachable.
+  const base = githubProxy ? mirrorGithubReleaseUrls(original, githubProxy) : original;
+  if (base !== original) {
+    log(
+      `GitHub-hosted wheels: ${new URL(githubProxy!).host} (proxy of github.com); hashes stay pinned.`,
+    );
+  }
+  const local = localizeLockUrls(base, localUrls);
   const mirrored = mirror ? mirrorLockUrls(local, mirror) : local;
   if (mirrored === original && !allowOriginMirrorFallback) {
     await sync();
@@ -1222,7 +1283,7 @@ export async function syncLockedWithMirror(
         log(
           `Install from the pre-downloaded wheels failed (${errorSummary(error)}); letting uv download them.`,
         );
-        await writeFile(lockPath, original);
+        await writeFile(lockPath, base);
         try {
           await sync();
           return;
@@ -1245,8 +1306,8 @@ export async function syncLockedWithMirror(
         !failedDownloadSource(detail)?.pypiArchive
       )
         throw failure;
-      const fallback = mirrorLockUrls(original, AUTO_PYPI_MIRROR);
-      if (fallback === original) throw failure;
+      const fallback = mirrorLockUrls(base, AUTO_PYPI_MIRROR);
+      if (fallback === base) throw failure;
       log(
         `PyPI download failed at ${origin}; retrying the same hash-pinned files from ${new URL(AUTO_PYPI_MIRROR).host}. Finished downloads are kept.`,
       );
@@ -1353,7 +1414,7 @@ function errorSummary(error: unknown): string {
 }
 
 const TRANSIENT_DOWNLOAD_RE =
-  /HTTP status server error|(?:status|HTTP)[^\n]{0,40}\b50[0234]\b|\b50[0234] (?:Gateway|Service|Bad)|Gateway Time-?out|Service Unavailable|Bad Gateway|Request failed after \d+ retries|(?:download|request|connect\w*|operation|read) timed out|ETIMEDOUT|ECONNRESET|connection (?:reset|closed)|error sending request|dns error|Temporary failure/i;
+  /HTTP status server error|(?:status|HTTP)[^\n]{0,40}\b50[0234]\b|\b50[0234] (?:Gateway|Service|Bad)|Gateway Time-?out|Service Unavailable|Bad Gateway|Request failed after \d+ retries|(?:download|request|connect\w*|operation|read) timed out|failed to download distribution due to network timeout|ETIMEDOUT|ECONNRESET|connection (?:reset|closed)|error sending request|dns error|Temporary failure/i;
 
 /** Delays before the extra whole-sync attempts when a download hit a temporary server/network fault. */
 export const TRANSIENT_SYNC_DELAYS_MS: readonly number[] = [5_000, 20_000];
@@ -1457,7 +1518,66 @@ export async function installManagedPython(
   }
 }
 
-/** Called only by the user's install action; normal startup never downloads. */
+function errorText(error: unknown): string {
+  return [
+    error instanceof Error ? error.message : String(error),
+    (error as { stderr?: unknown })?.stderr,
+  ]
+    .filter((part) => typeof part === 'string')
+    .join('\n');
+}
+
+const MINOR_LINK_ERROR_RE =
+  /Missing expected target directory for Python minor version link at ([^\r\n]+)/;
+
+/**
+ * uv (up to at least 0.12) fails `python install` with "Missing expected target
+ * directory for Python minor version link" when its `cpython-3.11-<platform>`
+ * junction cannot be validated, even though the patch interpreter is intact
+ * (astral-sh/uv#19622; #4487). Setup only needs the interpreter, so on this
+ * error drop the stale minor-version links (links only, never an interpreter
+ * directory) and, if uv still refuses, hand back the patch interpreter's own
+ * path, which needs no link. Returns null when the error is something else.
+ */
+export async function recoverMinorVersionLink(
+  error: unknown,
+  installDir: string,
+  log: (line: string) => void = () => {},
+): Promise<{ python: string | null } | null> {
+  const patchDir = MINOR_LINK_ERROR_RE.exec(errorText(error))?.[1]?.trim();
+  if (!patchDir) return null;
+  let removed = 0;
+  for (const name of await readdir(installDir).catch(() => [] as string[])) {
+    if (!/^cpython-\d+\.\d+-/.test(name)) continue;
+    const link = join(installDir, name);
+    try {
+      if (!(await lstat(link)).isSymbolicLink()) continue;
+      await rmdir(link).catch(() => rm(link, { force: true }));
+      removed++;
+    } catch {
+      /* leave anything we cannot inspect alone */
+    }
+  }
+  // Windows interpreters sit at the patch root, POSIX ones under bin/.
+  let python: string | null = null;
+  for (const candidate of [join(patchDir, 'python.exe'), join(patchDir, 'bin', 'python3')]) {
+    if (
+      await stat(candidate).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      python = candidate;
+      break;
+    }
+  }
+  log(
+    `uv could not validate its Python minor-version link (uv#19622); removed ${removed} stale link(s)` +
+      (python ? ', using the interpreter path directly if uv still refuses.' : '.'),
+  );
+  return { python };
+}
+
 /**
  * Runs the pinned interpreter once before gigabytes of wheels arrive, so a machine
  * that refuses it finds out now. Only a refusal stops setup and it removes nothing;
@@ -1472,7 +1592,7 @@ async function interpreterCanary(
   signal: AbortSignal,
   downloads: MirrorReporter,
   allowMirrorFallback = false,
-): Promise<void> {
+): Promise<string | undefined> {
   const refused = (program: string, error: unknown) => {
     const refusal = runtimeLaunchRefusal(program, error);
     if (!refusal) return null;
@@ -1484,12 +1604,12 @@ async function interpreterCanary(
     );
   };
   const request = managedPythonRequest();
-  let python = '';
-  try {
-    // Stays inside the runtime: no user-wide python on PATH, no Windows registry entry.
-    await installManagedPython(
+  const installArgs = ['python', 'install', '--no-bin', '--no-registry', request];
+  // Stays inside the runtime: no user-wide python on PATH, no Windows registry entry.
+  const install = () =>
+    installManagedPython(
       uv,
-      ['python', 'install', '--no-bin', '--no-registry', request],
+      installArgs,
       project,
       env,
       run,
@@ -1497,27 +1617,54 @@ async function interpreterCanary(
       allowMirrorFallback,
       downloads.log,
     );
+  let python = '';
+  let direct: string | undefined;
+  try {
+    try {
+      await install();
+    } catch (error) {
+      signal.throwIfAborted();
+      const recovery = await recoverMinorVersionLink(
+        error,
+        env.UV_PYTHON_INSTALL_DIR ?? join(project, '..', '.python'),
+        downloads.log,
+      );
+      if (!recovery) throw error;
+      try {
+        await install();
+      } catch (second) {
+        signal.throwIfAborted();
+        if (!MINOR_LINK_ERROR_RE.test(errorText(second)) || !recovery.python) throw second;
+        downloads.log?.(
+          "Using the installed interpreter by path, without uv's minor-version link.",
+        );
+        direct = recovery.python;
+        python = direct;
+      }
+    }
     signal.throwIfAborted();
-    const found = await run(uv, ['python', 'find', '--managed-python', request], project, env, {
-      timeoutMs: CANARY_TIMEOUT_MS,
-      quiet: true,
-    });
-    // The quiet runner mixes stderr in, so a warning may sit beside the path.
-    python =
-      typeof found === 'string'
-        ? (found
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .find((line) => isAbsolute(line) || win32.isAbsolute(line)) ?? '')
-        : '';
+    if (!direct) {
+      const found = await run(uv, ['python', 'find', '--managed-python', request], project, env, {
+        timeoutMs: CANARY_TIMEOUT_MS,
+        quiet: true,
+      });
+      // The quiet runner mixes stderr in, so a warning may sit beside the path.
+      python =
+        typeof found === 'string'
+          ? (found
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .find((line) => isAbsolute(line) || win32.isAbsolute(line)) ?? '')
+          : '';
+    }
   } catch (error) {
     signal.throwIfAborted();
     const refusal = refused(uv, error);
     if (refusal) throw refusal;
     downloads.log?.('Skipping the interpreter check: uv could not prepare Python here.');
-    return;
+    return undefined;
   }
-  if (!python) return;
+  if (!python) return direct;
   try {
     await run(python, ['-c', 'import _ctypes'], project, env, {
       timeoutMs: CANARY_TIMEOUT_MS,
@@ -1529,6 +1676,7 @@ async function interpreterCanary(
     if (refusal) throw refusal;
     downloads.log?.('The interpreter check did not pass; continuing with setup.');
   }
+  return direct;
 }
 
 export async function installRuntime(
@@ -1669,11 +1817,11 @@ export async function installRuntime(
     // supply a system file (#3058).
     throw missingSystemLibraryError(missingSystemLibraries);
   }
-  const pythonArgs = existingPython
+  let pythonArgs = existingPython
     ? ['--python', runtimePython(project)]
     : ['--managed-python', '--python', managedPythonRequest()];
-  if (!existingPython)
-    await interpreterCanary(
+  if (!existingPython) {
+    const direct = await interpreterCanary(
       uv,
       project,
       env,
@@ -1682,6 +1830,10 @@ export async function installRuntime(
       downloads,
       region === 'auto' && !process.env.UV_PYTHON_INSTALL_MIRROR,
     );
+    // uv's own minor-version link is broken here (#4487): name the interpreter
+    // itself so the sync never has to validate that link.
+    if (direct) pythonArgs = ['--python', direct];
+  }
   const cpuTorch = torch.variant === 'cpu';
   const linuxRocm = process.platform === 'linux' && torch.variant === 'rocm';
   const legacyCuda = torch.variant === 'cu126';
@@ -1770,6 +1922,8 @@ export async function installRuntime(
         signal,
         { ...downloads, allowOriginMirrorFallback: region === 'auto' },
         localUrls,
+        // The subprocess also inherits the user's own UV_PYTHON_INSTALL_MIRROR.
+        githubReleaseProxy({ ...process.env, ...env }),
       );
     },
     signal,

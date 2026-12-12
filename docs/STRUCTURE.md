@@ -22,7 +22,7 @@ VoiceStudio/
 ├── .coderabbit.yaml / greptile.json   ⟵ bot-review setup; CLAUDE.md supplies both rule sets
 ├── skills-lock.json             ⟵ records the origin and digest of each .agents/skills/ copy
 ├── .gitleaks.toml               ⟵ repository secret-detection policy
-├── .gitmodules                  ⟵ registers omnivoice-gallery
+├── .gitmodules                  ⟵ registers voicestudio-gallery
 ├── .python-version              ⟵ interpreter selection for Python tooling
 ├── .dockerignore                ⟵ Docker build context filter
 ├── alembic.ini                  ⟵ DB migration config (stays at root by alembic convention)
@@ -32,13 +32,13 @@ VoiceStudio/
 │
 ├── backend/                     ⟵ FastAPI server
 │   ├── main.py                  sole process entry; its annotated startup sequence must retain its order
-│   ├── api/routers/             46 routers, auto-included; HTTP/WS adaptation stays thin here
+│   ├── api/routers/             48 routers, auto-included; HTTP/WS adaptation stays thin here
 │   │   └── setup/               setup-wizard endpoints and model acquisition
 │   ├── core/                    shared infrastructure: configuration, persistence, job/event plumbing,
 │   │                            auth and CSRF, safe paths, model artifact fingerprints, analytics consent,
 │   │                            version and diagnostics
 │   │   └── asr_budget.py        duration-based transcription budget shared with MCP
-│   ├── services/                140 modules of business logic spanning speech, dubbing, DSP, GPU dispatch,
+│   ├── services/                148 modules of business logic spanning speech, dubbing, DSP, GPU dispatch,
 │   │                            engine selection and loaded-model ownership
 │   │   └── asr_timing.py        inherited ASR execution clocks without media dependencies
 │   ├── engines/                 per-engine adapters: audiocpp, confucius4, cosyvoice_gguf,
@@ -123,9 +123,8 @@ VoiceStudio/
 │   ├── preview.png / logo.*     repository preview and logo assets
 │   └── languages.md training.md data_preparation.md evaluation.md voice-design.md
 │
-├── examples/                    ⟵ executable samples and inputs, including agentic/ and config/
-├── notebooks/                   ⟵ contains OmniVoice_Studio_Colab.ipynb
-├── omnivoice-gallery/           ⟵ submodule that publishes the voice gallery
+├── examples/                    ⟵ executable samples and inputs, including agentic/, config/ and notebooks/ (the Colab notebook)
+├── voicestudio-gallery/         ⟵ submodule that publishes the voice gallery
 │
 ├── omnivoice_data/              ⟵ Docker bind-mount target (gitignored)
 │                                   DB + HF cache live here when running via compose

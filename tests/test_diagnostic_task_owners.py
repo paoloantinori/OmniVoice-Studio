@@ -399,6 +399,7 @@ def test_reused_batch_worker_observes_each_new_job_grant(reporter, monkeypatch, 
     }
 
 
+@pytest.mark.usefixtures("asr_model_installed")
 @pytest.mark.parametrize('choice',['unchanged','replacement','later_opt_in','fresh_asr'])
 def test_batch_empty_asr_result_uses_its_unit_grant_not_job_lifetime(reporter,monkeypatch,tmp_path,choice):
     import subprocess
@@ -614,7 +615,12 @@ def test_openai_upload_keeps_request_owner_for_nested_asr(reporter, monkeypatch,
     calls = []
     class Upload:
         filename = 'fixture.wav'
-        async def read(self):
+        sent = False
+        async def read(self, size=-1):
+            # The route reads the upload in chunks; the first chunk flips consent.
+            if self.sent:
+                return b''
+            self.sent = True
             reporter.consent(False); reporter.consent(True)
             calls.append('upload_changed_consent')
             return b'RIFF-fixture'

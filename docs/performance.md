@@ -35,7 +35,7 @@ Before touching any knob, check these — they account for most slowness reports
    - **Settings → Performance → Device & compute** shows the live compute
      device (`cuda` / `mps` / `cpu`), a "GPU active" badge, and RAM/VRAM
      readouts.
-   - **Settings → About → Run self-check** (the `/system/diagnose` endpoint)
+   - **Settings → Diagnostics → Run self-check** (the `/system/diagnose` endpoint)
      warns explicitly: *"cpu (no GPU acceleration detected)"* with a hint
      about drivers.
    - **Model Catalogue** shows a routing badge per engine — "GPU active",
@@ -100,7 +100,7 @@ None of them are required — the defaults are chosen for the common case.
 | `OMNIVOICE_GPU_WORKERS` | auto | Concurrent generations on the GPU. Auto-sized from free VRAM (1 worker per 5 GB, max 4); MPS and CPU always get 1. **Do not raise this on ≤10 GB cards or Apple Silicon** — two concurrent jobs over-committing VRAM is exactly the crash class (#567) the auto-sizing exists to prevent. |
 | `OMNIVOICE_CPU_POOL` | `min(8, cores)` | Thread pool for CPU-side work (translation dispatch, audio I/O). |
 | `OMNIVOICE_SINGLE_ENGINE_RESIDENT` | `1` | Keep only one TTS engine in memory at a time. Set `0` on 32 GB+ machines to keep several engines warm across switches. |
-| `OMNIVOICE_UNIFIED_OFFLOAD_HEADROOM_GB` | `6` | On unified memory (Apple Silicon): if free RAM is below this when a dub needs the transcription model, the TTS model is fully released first (it reloads on the next generation). Raise to be more aggressive about freeing, lower on 32 GB+ machines to avoid the reload. |
+| `OMNIVOICE_UNIFIED_OFFLOAD_HEADROOM_GB` | `6` | On unified memory hosts that are not integrated Intel Arc (Apple Silicon/CPU-only): if free RAM is below this when a dub needs the transcription model, the TTS model is fully released first (it reloads on the next generation). Raise to be more aggressive about freeing, lower on 32 GB+ machines to avoid the reload. The headroom still governs integrated Intel Arc XPU dub offloads too; only a forced clone-reference release (profile save auto-transcription) bypasses it. Integrated Arc is detected via PyTorch's `is_integrated_gpu` XPU property (documented from PyTorch 2.13); older builds keep the dedicated path. |
 | `OMNIVOICE_FREE_VRAM_BEFORE_GENERATE` | `auto` | Free idle GPU memory (the dictation model, cached voice prompts, allocator caches) just before a generation. `auto` does it when free RAM is below `OMNIVOICE_UNIFIED_OFFLOAD_HEADROOM_GB`, or when a CUDA/ROCm GPU has less free VRAM than `OMNIVOICE_LOW_MEMORY_HEADROOM_GB` (2 GB, the same figure that logs "Low GPU memory"). On a small card a nearly full VRAM otherwise spills into shared system memory and renders several times slower. `always` frees before every generation; `never` turns it off. |
 | `OMNIVOICE_INDEXTTS_FP16` | `1` | IndexTTS half-precision. Leave on. On ROCm the bfloat16 claim is verified with a tiny test matmul in a child process first: GPUs whose rocBLAS crashes on bf16 load fp32 automatically instead of segfaulting the sidecar. Set `0` to force fp32 outright. |
 | `OMNIVOICE_ASR_VRAM_PREFLIGHT` | `1` | Downgrade transcription precision instead of crashing when VRAM is short (CUDA). Leave on. |
@@ -223,7 +223,8 @@ Subprocess-engine unload skips a sidecar while an operation holds its lock, incl
   switched away from it is marked *"not active — safe to unload"*. Below the
   list are the two bulk actions:
   - **Flush caches** — runs a multi-pass garbage collection and releases the
-    accelerator's cached memory (CUDA/MPS/XPU/NPU `empty_cache`). Models stay
+    accelerator's cached memory (CUDA/MPS/XPU/NPU `empty_cache`, and MLX's
+    buffer cache on Apple Silicon). Models stay
     loaded, so there's no reload cost; this recovers cache/fragmentation
     memory only.
   - **Unload all + flush** — the above **plus** fully unloads the resident
@@ -411,7 +412,11 @@ so a slow client cannot inflate it. The backend log records the same values, so 
   dictation, voice-clone reference transcripts, `/v1/audio/transcriptions` and
   voice conversion share one loaded model between requests. It is released
   after the idle timeout, before a TTS model loads or generates, or from the
-  loaded-models **Unload** control (listed as *transcription*).
+  loaded-models **Unload** control (listed as *transcription*). Releasing it
+  also frees MLX Whisper's weights and the wav2vec2 word aligner, which
+  otherwise stay resident outside the model. While dictation also uses MLX
+  Whisper, the shared MLX weights stay loaded until dictation is released. The aligner is listed as *Word
+  aligner* and has its own **Unload**.
 - **`OMNIVOICE_PRELOAD_TTS_ASR`** exists for a legacy in-process Whisper
   fallback; enabling it costs memory on every start and speeds up nothing on
   a default install.

@@ -40,6 +40,17 @@ with `no matching manifest for linux/arm64/v8`.
   devices using L4T/JetPack are outside this image's support because they need
   JetPack-specific PyTorch packages.
 
+## Intel Arc XPU images (experimental)
+
+The published CPU, CUDA and ROCm images do not pass `/dev/dri` or run torch
+XPU, and the repository ships no XPU image recipe, so Intel Arc XPU is not
+available in Docker. Run VoiceStudio natively on an Intel Arc host instead.
+For a single integrated Intel Arc GPU (Lunar Lake 130V/140V) the backend
+treats the GPU as unified memory: it releases the TTS model before
+transcription instead of relocating it, and clone-reference
+auto-transcription offloads and restores around the ASR load. Discrete Arc,
+CUDA, NPU and multi-XPU hosts keep the dedicated path unchanged.
+
 ## Image tags
 
 > **Image ↔ version mapping**
@@ -74,8 +85,10 @@ so server-mode settings and diagnostics require an administrator API key even
 when the published port is loopback-only. That includes the runtime log
 (`GET /system/logs`), the log stream (`/system/logs/stream`), recent errors and
 the last-run crash report: they are readable only from loopback or with the
-key, because they contain host paths and crash records. Bare-server bootstrap
-discovery stays open without a key (`GET /system/info`, `GET /stats/usage`).
+key, because they contain host paths and crash records. Finished dubs, their
+transcripts and exports, and the job list (`/dub/*`, `/jobs`) likewise need a real
+tier: loopback, the key or a signed-in session, a share PIN, or a trusted
+network. Bare-server bootstrap discovery stays open without a key (`GET /system/info`, `GET /stats/usage`).
 Generate a key before using any Studio profile or `docker run` command below:
 
 ```bash
@@ -306,7 +319,7 @@ interpreter. To verify this invariant on an older or custom image, compare
 torch.version.hip)"` with `docker exec <container> sh -c 'tr "\\0" " "
 </proc/1/cmdline'`; PID 1 must begin with `python3 -m uvicorn`.
 
-If the command prints `False`, run **Settings → About → Run self-check**;
+If the command prints `False`, run **Settings → Diagnostics → Run self-check**;
 the GPU row says why. Native Linux has three common answers:
 
 | What it says | What to do |

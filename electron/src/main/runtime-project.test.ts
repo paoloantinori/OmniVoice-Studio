@@ -1,7 +1,17 @@
 // @vitest-environment node
 import { RuntimeLaunchRefusedError } from './runtime-launch-refusal';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, mkdir, readFile, rm, writeFile, statfs, utimes } from 'node:fs/promises';
+import {
+  cp,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+  statfs,
+  utimes,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { downloadRuntimeInstaller } from './runtime-download';
@@ -17,6 +27,7 @@ import { PYPI_SPEED_SAMPLE_BYTES } from './pypi-mirror';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import {
   installManagedPython,
+  recoverMinorVersionLink,
   installRuntime,
   runtimeDownloadEnv,
   runtimeRequiredGib,
@@ -281,7 +292,11 @@ describe('Linux ROCm install dependency selection', () => {
     },
   );
 
-  it.each([['linux', 'rocm'], ['linux', 'cpu'], ['win32', 'cpu']] as const)(
+  it.each([
+    ['linux', 'rocm'],
+    ['linux', 'cpu'],
+    ['win32', 'cpu'],
+  ] as const)(
     'cleans CUDA packages after an interrupted switch away from %s/%s',
     async (platform, variant) => {
       const f = await setup('fresh');
@@ -693,6 +708,34 @@ describe('packaged runtime setup', () => {
       ([, args]) => args[0] === '-c' && args[1]?.includes('import fastapi'),
     );
     expect(verify?.[1][1]).toContain('sentencepiece');
+  });
+  it('syncs with the recovered interpreter path when the minor-version link stays broken (#4487)', async () => {
+    const { bundle, project } = await fixture();
+    const patch = join(project, '..', '.python', 'cpython-3.11.16-test-none');
+    await mkdir(join(patch, 'bin'), { recursive: true });
+    const python =
+      process.platform === 'win32' ? join(patch, 'python.exe') : join(patch, 'bin', 'python3');
+    await writeFile(python, '');
+    const run = vi.fn(async (_command: string, args: string[]) => {
+      if (args[0] === 'python' && args[1] === 'install') {
+        throw new Error(
+          `error: Missing expected target directory for Python minor version link at ${patch}\n`,
+        );
+      }
+      await interpreter(project);
+    });
+    await installRuntime(
+      bundle,
+      project,
+      'uv',
+      run,
+      new AbortController().signal,
+      undefined,
+      'global',
+    );
+    const sync = run.mock.calls.find(([, args]) => args[0] === 'sync');
+    expect(sync?.[1]).not.toContain('--managed-python');
+    expect(sync?.[1]).toEqual(expect.arrayContaining(['--python', python]));
   });
   it('reinstalls the pinned ROCm stack only after an explicit opt-in', async () => {
     forcePlatform('linux');
@@ -1985,12 +2028,14 @@ describe('outdated Visual C++ runtime behind a native import crash (#3293)', () 
     await expect(failure).rejects.toThrow(/"faster_whisper".*14\.23\.27820\.0.*Visual C\+\+/s);
   });
 
-  const dllInit = (dir = 'C:\\x') => () =>
-    Object.assign(new Error('Runtime setup exited with code 1'), {
-      code: 1,
-      stdout: 'VOICESTUDIO_IMPORT=fastapi\nVOICESTUDIO_IMPORT=faster_whisper\n',
-      stderr: `OSError: [WinError 1114] A dynamic link library (DLL) initialization routine failed. Error loading "${dir}\\torch\\lib\\c10.dll" or one of its dependencies.`,
-    });
+  const dllInit =
+    (dir = 'C:\\x') =>
+    () =>
+      Object.assign(new Error('Runtime setup exited with code 1'), {
+        code: 1,
+        stdout: 'VOICESTUDIO_IMPORT=fastapi\nVOICESTUDIO_IMPORT=faster_whisper\n',
+        stderr: `OSError: [WinError 1114] A dynamic link library (DLL) initialization routine failed. Error loading "${dir}\\torch\\lib\\c10.dll" or one of its dependencies.`,
+      });
 
   it('matches WinError 1114 even when the runtime path is very long (#4230)', async () => {
     const { bundle, project } = await fixture();
@@ -2087,7 +2132,9 @@ describe('retryTransientDownload (#3882)', () => {
     const controller = new AbortController();
     controller.abort();
     const sync = vi.fn().mockResolvedValue(undefined);
-    await expect(retryTransientDownload(sync, controller.signal)).rejects.toBe(controller.signal.reason);
+    await expect(retryTransientDownload(sync, controller.signal)).rejects.toBe(
+      controller.signal.reason,
+    );
     expect(sync).not.toHaveBeenCalled();
   });
 
@@ -2095,6 +2142,17 @@ describe('retryTransientDownload (#3882)', () => {
     const sync = vi.fn().mockRejectedValueOnce(gateway).mockResolvedValue(undefined);
     const { retryTransientDownload } = await import('./runtime-project');
     await retryTransientDownload(sync, signal(), undefined, [1, 1], noWait);
+    expect(sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries when uv times out reading a wheel body', async () => {
+    const timeout = Object.assign(new Error('Runtime setup exited with code 1'), {
+      stderr:
+        'Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: 900s).',
+    });
+    const sync = vi.fn().mockRejectedValueOnce(timeout).mockResolvedValue(undefined);
+    const { retryTransientDownload } = await import('./runtime-project');
+    await retryTransientDownload(sync, signal(), undefined, [1], noWait);
     expect(sync).toHaveBeenCalledTimes(2);
   });
 
@@ -2214,5 +2272,33 @@ describe('installManagedPython', () => {
     ).rejects.toMatchObject({ code: 'EPERM' });
     expect(run).toHaveBeenCalledTimes(2);
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('recoverMinorVersionLink (#4487)', () => {
+  it('removes only stale minor-version links and returns the patch interpreter path', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vs-minor-'));
+    try {
+      const patch = join(dir, 'cpython-3.11.16-linux-x86_64-none');
+      await mkdir(join(patch, 'bin'), { recursive: true });
+      await writeFile(join(patch, 'bin', 'python3'), '');
+      const link = join(dir, 'cpython-3.11-linux-x86_64-none');
+      await symlink(patch, link, 'dir');
+      const error = new Error(
+        `error: Missing expected target directory for Python minor version link at ${patch}\n`,
+      );
+      const log = vi.fn();
+      const result = await recoverMinorVersionLink(error, dir, log);
+      expect(result).toEqual({ python: join(patch, 'bin', 'python3') });
+      expect(existsSync(link)).toBe(false);
+      expect(existsSync(join(patch, 'bin', 'python3'))).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('uv#19622'));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores unrelated failures', async () => {
+    expect(await recoverMinorVersionLink(new Error('network down'), '/nope')).toBeNull();
   });
 });

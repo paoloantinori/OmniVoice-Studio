@@ -27,7 +27,7 @@ RUN bun install --frozen-lockfile
 
 # Build the maintained Electron renderer as the browser UI. `electron/src/shared`
 # contains transitional shared modules only; it has no app entry point.
-COPY frontend/ ./frontend/
+COPY CHANGELOG.md ./
 COPY electron/ ./electron/
 RUN bun run --cwd electron build:web
 

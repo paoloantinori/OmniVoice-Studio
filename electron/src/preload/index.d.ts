@@ -58,6 +58,8 @@ export interface BackendStatus {
   failure?: InstallFailure;
   /** The local engine crashed and can be started again on CPU (`backend.restartOnCpu`). */
   cpuRestartAvailable?: boolean;
+  /** The engine crashed after it had started and restarts on its own at this time (epoch ms). */
+  autoRestartAt?: number;
   stage: BackendStage;
   setupIssue?:
     | 'space'
@@ -158,7 +160,10 @@ export interface PythonDiscoveryResult {
   partial: boolean;
   scannedRoots: string[];
 }
-export interface PythonRepairPlan { interpreter: string; packages: string[]; }
+export interface PythonRepairPlan {
+  interpreter: string;
+  packages: string[];
+}
 
 export interface BackendConnection {
   remote: boolean;
@@ -272,11 +277,36 @@ export interface DubAgentTranslationRequest {
   dialect?: string;
   translationInstructions?: string;
   glossary?: Array<{ source: string; target: string; note?: string }>;
+  /** Lines just before these, already translated: for continuity only, never returned. */
+  context?: Array<{ sourceText: string; text: string }>;
   segments: DubAgentTranslationSegment[];
 }
 export interface DubAgentTranslationResult {
   agent: RepairAgentId;
   translations: Array<{ id: string; text: string }>;
+}
+export interface StoryCastCharacter {
+  name: string;
+  gender?: 'female' | 'male';
+  age?: 'child' | 'teen' | 'young' | 'adult' | 'elderly';
+  /** A few words on how the voice sounds, from the story's own evidence. */
+  about?: string;
+}
+export interface StoryCastAgentRequest {
+  requestId?: string;
+  agent: RepairAgentId;
+  /** BCP 47 tag of the language the voice notes are written in. */
+  describeIn?: string;
+  /** Characters found so far, so one person keeps one name across batches. */
+  knownCharacters?: Array<{ name: string; about?: string }>;
+  /** Consecutive story text; only quotes are cast, narration is context. */
+  passages: Array<{ id: string; kind: 'quote' | 'narration'; text: string }>;
+}
+export interface StoryCastAgentResult {
+  agent: RepairAgentId;
+  /** One entry per quote, in order; "Narrator" where no character speaks. */
+  speakers: Array<{ id: string; name: string }>;
+  characters: StoryCastCharacter[];
 }
 export interface RepairAgentState {
   sessionId?: string;
@@ -463,6 +493,8 @@ export interface VoiceStudioBridge {
     start(request: RepairAgentRunRequest): Promise<{ sessionId: string }>;
     stop(): Promise<RepairAgentState>;
     translate(request: DubAgentTranslationRequest): Promise<DubAgentTranslationResult>;
+    /** Who speaks each quote of a story passage. Stopped by `stopTranslation`. */
+    cast(request: StoryCastAgentRequest): Promise<StoryCastAgentResult>;
     stopTranslation(): Promise<void>;
     onTranslationEvent(callback: (event: { requestId: string; text: string }) => void): () => void;
     onEvent(callback: (event: RepairAgentEvent) => void): () => void;
@@ -517,6 +549,14 @@ export interface VoiceStudioBridge {
     getCloseToTray(): Promise<boolean>;
     setCloseToTray(enabled: boolean): Promise<boolean>;
     onPersistenceFlush(callback: () => void | Promise<void>): () => void;
+    /** Translated text for the question asked when quitting would stop running work. */
+    setQuitGuardLabels?(labels: {
+      title: string;
+      message: string;
+      detail: string;
+      quit: string;
+      keep: string;
+    }): Promise<void>;
   };
   backend: {
     getStatus(): Promise<BackendStatus>;
@@ -583,7 +623,9 @@ export interface VoiceStudioBridge {
       repairPlan?: PythonRepairPlan;
       outputTail?: string;
     }>;
-    onPythonRepairProgress(callback: (event: { text: string; stream: 'stdout' | 'stderr' }) => void): () => void;
+    onPythonRepairProgress(
+      callback: (event: { text: string; stream: 'stdout' | 'stderr' }) => void,
+    ): () => void;
     useManagedPython(): Promise<{ ok: boolean }>;
     discoverPythonRuntimes(): Promise<PythonDiscoveryResult>;
     useDiscoveredPythonRuntime(pythonPath: string): Promise<{
@@ -629,6 +671,10 @@ export interface VoiceStudioBridge {
     finish(session: number): Promise<void>;
     cancel(session: number | null): Promise<void>;
     stop(): Promise<void>;
+    /** Recorder only: restore the full-size window when a compact overlay must show a result. */
+    expand(): Promise<void>;
+    /** Main window only: show the compact level-meter overlay for press-and-hold dictation. */
+    setCompact(compact: boolean): Promise<void>;
     labels(labels: {
       show: string;
       start: string;
@@ -637,14 +683,20 @@ export interface VoiceStudioBridge {
       exit: string;
     }): Promise<void>;
     onEvent(
-      callback: (event: { session: number; action: 'start' | 'stop' | 'cancel' }) => void,
+      callback: (event: {
+        session: number;
+        action: 'start' | 'stop' | 'cancel';
+        compact?: boolean;
+      }) => void,
     ): () => void;
   };
   files: {
     authorizeMediaTool(kind: 'ffmpeg' | 'ffprobe'): Promise<AuthorizedPathSelection | null>;
     /** Authorize a chosen model cache directory, or the platform default when reset is true. */
     authorizeModelsDirectory(reset?: boolean): Promise<AuthorizedPathSelection | null>;
-    chooseEngineModelDirectory(engineId: 'omnivoice' | 'mlx-audio'): Promise<AuthorizedPathSelection | null>;
+    chooseEngineModelDirectory(
+      engineId: 'omnivoice' | 'mlx-audio',
+    ): Promise<AuthorizedPathSelection | null>;
     extractScript(input: { name: string; data: Uint8Array }): Promise<string>;
     /** Native "Save as…" for a generated take: main fetches the URL and writes the file. */
     saveAudio(req: SaveAudioRequest): Promise<SaveAudioResult>;

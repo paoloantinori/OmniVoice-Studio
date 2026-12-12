@@ -144,7 +144,7 @@ Desktop-only workspaces are not advertised as available mobile features.
 ## Native iOS presentation
 
 The app supports iOS 17 and later, using system navigation and tab-bar materials, semantic system
-text styles, native capsule buttons, grouped Settings/Models forms and platform
+text styles, native rounded rectangular buttons, grouped Settings/Models forms and platform
 sheet geometry. The Home wordmark and bundled Electron artwork retain VoiceStudio's
 identity and generated palette choices. Content scrolls behind native chrome;
 All five tabs use compact leading navigation titles, with Home aligned opposite
@@ -230,7 +230,7 @@ before generation, and Dictate explains the required download. The same first-us
 flows are implemented on Android. Licence acceptance remains explicit and closing
 a review preserves the speech draft without starting a download.
 
-Gallery opens the public [community catalogue](https://github.com/debpalash/omnivoice-gallery)
+Gallery opens the public [community catalogue](https://github.com/debpalash/voicestudio-gallery)
 directly on the phone: named design recipes, recorded voices, packs and language
 filters, with author and licence credits. A bundled snapshot and validated cache
 keep browsing useful offline; opening Gallery refreshes its public manifest.

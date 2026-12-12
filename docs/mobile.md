@@ -237,7 +237,11 @@ network bindings to bypass a tunnel. Android's Wi-Fi-only
 policy requires an unmetered Wi-Fi or Ethernet route, including the VPN's own
 underlying route. A metered tunnel or one whose underlying route is unknown
 remains waiting unless you allow mobile data. Network changes and restored
-queues retain saved partial downloads.
+queues retain saved partial downloads. A transfer that receives nothing for two
+minutes while the app is open and connected is restarted, trying the other
+download source first, instead of waiting at 0 B/s. Completed parts are kept;
+the restarted part continues from its received bytes only when iOS can resume
+it, otherwise it starts over. Waiting for Wi-Fi or a connection does not count.
 
 Concurrent downloads reserve their combined remaining disk space. If they will
 not fit together, finish or cancel one before starting another; completed ranges
@@ -315,8 +319,9 @@ Send, and reports are deleted after 180 days.
 ## For developers
 
 Both apps follow one contract, [`mobile/contract/SPEC.md`](../mobile/contract/SPEC.md):
-a feature ships on both or neither. Colors, the API description and the text
-are generated from the desktop app and backend, never copied by hand:
+a feature ships on both or neither. Both phone apps use the Electron palette and
+corner sizes for cards and fields. Native controls keep their platform touch targets
+and text scaling. These commands generate the shared resources from their sources.
 
 ```sh
 bun scripts/export-mobile-tokens.ts        # theme tokens from the Electron theme

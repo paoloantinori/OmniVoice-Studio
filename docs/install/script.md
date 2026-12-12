@@ -255,13 +255,22 @@ sudo apt-get install build-essential pkg-config libasound2-dev libxdo-dev \
   binutils zsync
 ```
 
+On openSUSE (Tumbleweed or Leap):
+
+```sh
+sudo zypper install -t pattern devel_basis
+sudo zypper install pkg-config alsa-devel xdotool-devel libXtst-devel   libX11-devel libxkbcommon-devel wayland-devel libopenssl-devel binutils zsync
+```
+
 Other Linux distributions need equivalent development packages. A graphical
 session and the normal Electron runtime libraries are required to run the app.
 The build downloads dependencies and may take several minutes and multiple GB.
 
 Each invocation clones `main` into a temporary directory, prints its commit,
 installs locked Bun dependencies, packages Electron and its Rust native helper,
-and installs the result. It never updates or resets an existing source checkout.
+and installs the result. Linux packaging clears the executable-stack flag on the
+bundled CLI’s Python library for compatibility with newer glibc versions.
+The installer leaves existing source checkouts untouched.
 Temporary files are removed on success or failure. Local packages are unsigned;
 normal OS security prompts may apply. No publishing occurs.
 
